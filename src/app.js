@@ -83,6 +83,10 @@ export function createApp({ config, repo, gateway }) {
 
   app.use(express.static(PUBLIC_DIR));
 
+  app.get(["/admin", "/admin/"], (_req, res) => {
+    res.sendFile(path.join(PUBLIC_DIR, "index.html"));
+  });
+
   app.use("/api", (_req, res) => {
     res.status(404).json({ error: "API route not found" });
   });

@@ -1173,6 +1173,23 @@ describe("User profiles, authentication, and multi-user isolation", () => {
 });
 
 describe("Admin panel RBAC, user management, global ledger, and webhook logs", () => {
+  it("serves SPA index HTML for /admin and /admin/ routes", async () => {
+    const ctx = await startTestServer();
+    try {
+      for (const adminPath of ["/admin", "/admin/"]) {
+        const res = await fetch(`${ctx.baseUrl}${adminPath}`);
+        assert.equal(res.status, 200);
+        const contentType = res.headers.get("content-type") || "";
+        assert.match(contentType, /text\/html/);
+        const html = await res.text();
+        assert.match(html, /id="adminView"/);
+        assert.match(html, /id="authView"/);
+      }
+    } finally {
+      await ctx.close();
+    }
+  });
+
   it("enforces admin role on all /api/admin/* endpoints", async () => {
     const ctx = await startTestServer();
     try {

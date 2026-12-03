@@ -279,7 +279,7 @@ function applyUserToUI(user, stats = null) {
     stopAllCardTimers();
     closeProfileModal();
     closeResetPwModal();
-    setAdminViewVisible(false);
+    setAdminViewVisible(false, { updateHistory: false });
     adminToggleBtn.classList.add("hidden");
     consoleView.classList.add("hidden");
     authView.classList.remove("hidden");
@@ -293,7 +293,10 @@ function applyUserToUI(user, stats = null) {
     adminToggleBtn.classList.remove("hidden");
   } else {
     adminToggleBtn.classList.add("hidden");
-    setAdminViewVisible(false);
+    setAdminViewVisible(false, { updateHistory: false });
+    if (isAdminPath() && window.history?.replaceState) {
+      window.history.replaceState({ view: "console" }, "", "/");
+    }
   }
 
   profileInitials.textContent = getInitials(user.full_name, user.email);
@@ -1080,6 +1083,9 @@ async function bootstrapSession() {
     }
     const data = await res.json();
     applyUserToUI(data.user, data.stats);
+    if (data.user?.role === "admin" && isAdminPath()) {
+      setAdminViewVisible(true, { updateHistory: false });
+    }
     await loadTransactions();
   } catch {
     applyUserToUI(null);
@@ -1120,6 +1126,9 @@ authForm.addEventListener("submit", async (e) => {
     authForm.reset();
     state.page = 1;
     applyUserToUI(data.user, data.stats);
+    if (data.user?.role === "admin" && isAdminPath()) {
+      setAdminViewVisible(true, { updateHistory: false });
+    }
     await loadTransactions();
   } catch {
     showInlineStatus(authErrorBox, "error", "Network error. Please try again.");
@@ -1287,11 +1296,22 @@ for (const card of document.querySelectorAll(".prompt-card")) {
 }
 
 // Admin Panel functions & listeners
-function setAdminViewVisible(visible) {
+function isAdminPath() {
+  return /^\/admin\/?$/.test(window.location.pathname);
+}
+
+function setAdminViewVisible(visible, { updateHistory = true } = {}) {
   state.isAdminView = Boolean(visible && state.user?.role === "admin");
   consoleMain.classList.toggle("hidden", state.isAdminView);
   adminView.classList.toggle("hidden", !state.isAdminView);
   adminToggleBtn.textContent = state.isAdminView ? "Payment Console" : "Admin Panel";
+  if (updateHistory && window.history?.pushState) {
+    if (state.isAdminView && !isAdminPath()) {
+      window.history.pushState({ view: "admin" }, "", "/admin");
+    } else if (!state.isAdminView && isAdminPath()) {
+      window.history.pushState({ view: "console" }, "", "/");
+    }
+  }
   if (state.isAdminView) {
     loadAdminAll();
   }
@@ -1648,6 +1668,11 @@ async function loadAdminAll() {
 
 adminToggleBtn.addEventListener("click", () => {
   setAdminViewVisible(!state.isAdminView);
+});
+window.addEventListener("popstate", () => {
+  if (state.user?.role === "admin") {
+    setAdminViewVisible(isAdminPath(), { updateHistory: false });
+  }
 });
 adminRefreshAllBtn.addEventListener("click", loadAdminAll);
 adminTabUsers.addEventListener("click", () => setAdminSubTab("users"));

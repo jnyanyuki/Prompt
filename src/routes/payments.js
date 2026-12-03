@@ -3,11 +3,13 @@ import express from "express";
 import {
   escapeCsvCell,
   normalizePhone,
+  parseDateRangeQuery,
   resolveTransactionStatus,
   validateAmount
 } from "../validation.js";
 import { createStkRateLimiter, verifyCallbackAuth } from "../security.js";
 import { createRequireAuth, decryptSecret } from "../auth.js";
+import { resolveOwnerGatewayKey } from "../reconcile.js";
 
 const INITIAL_STATUS_CHECK_GRACE_MS = 5000;
 const STATUS_CHECK_THROTTLE_MS = 3000;
@@ -29,12 +31,29 @@ function buildMockReceiptCode() {
 /**
  * Create Express router for STK Push initiation, callbacks, polling, status checks, listing, and CSV export.
  */
-export function createPaymentsRouter({ config, repo, gateway }) {
+export function createPaymentsRouter({
+  config,
+  repo,
+  gateway,
+  eventBus = null,
+  alertDispatcher = null
+}) {
   const router = express.Router();
   const stkLimiter = createStkRateLimiter(config);
-  const callbackAuth = verifyCallbackAuth(config);
+  const callbackAuth = verifyCallbackAuth(config, alertDispatcher);
   const requireAuth = createRequireAuth(repo);
   const lastStatusCheckAt = new Map();
+
+  function notifyTxUpdate(tx) {
+    if (!tx) return;
+    eventBus?.publishTransactionUpdate(tx);
+    if (
+      tx.status === "TIMED_OUT" &&
+      (String(tx.result_code || "") === "1037" || /1037/.test(tx.result_desc || ""))
+    ) {
+      void alertDispatcher?.recordTimeout1037(tx);
+    }
+  }
 
   async function syncTransactionStatus(tx, { force = false } = {}) {
     const needsSync =
@@ -61,7 +80,12 @@ export function createPaymentsRouter({ config, repo, gateway }) {
     lastStatusCheckAt.set(tx.id, now);
 
     try {
-      const statusRes = await gateway.queryStkStatus(tx.checkout_request_id);
+      const apiKeyOverride = await resolveOwnerGatewayKey({
+        repo,
+        config,
+        userId: tx.user_id
+      });
+      const statusRes = await gateway.queryStkStatus(tx.checkout_request_id, { apiKeyOverride });
       if (!statusRes || !statusRes.status || statusRes.status === "PENDING") {
         return tx;
       }
@@ -95,6 +119,9 @@ export function createPaymentsRouter({ config, repo, gateway }) {
       if (reconciled.transaction?.mpesa_receipt_number || reconciled.transaction?.status !== "SUCCESS") {
         lastStatusCheckAt.delete(tx.id);
       }
+      if (reconciled?.updated && reconciled.transaction) {
+        notifyTxUpdate(reconciled.transaction);
+      }
       return reconciled.transaction || tx;
     } catch (err) {
       console.error(`Status check failed for ${tx.id}:`, err?.message || err);
@@ -120,6 +147,8 @@ export function createPaymentsRouter({ config, repo, gateway }) {
 
       const slotLabelRaw = typeof req.body?.slot_label === "string" ? req.body.slot_label.trim() : "";
       const slotLabel = slotLabelRaw ? slotLabelRaw.slice(0, 24) : null;
+      const refRaw = typeof req.body?.reference === "string" ? req.body.reference.trim() : "";
+      const reference = refRaw ? refRaw.slice(0, 48) : null;
       const accountRefRaw =
         typeof req.body?.account_reference === "string" ? req.body.account_reference.trim() : "";
       const accountReference = accountRefRaw ? accountRefRaw.slice(0, 12) : "Payment";
@@ -153,6 +182,7 @@ export function createPaymentsRouter({ config, repo, gateway }) {
             phone_number: existing.phone_number,
             amount: existing.amount,
             slot_label: existing.slot_label,
+            reference: existing.reference || null,
             attempt_group_id: existing.attempt_group_id,
             attempt_number: existing.attempt_number,
             deduplicated: true
@@ -205,6 +235,7 @@ export function createPaymentsRouter({ config, repo, gateway }) {
           attempt_group_id: resolvedGroupId,
           attempt_number: attemptNumber,
           slot_label: slotLabel,
+          reference,
           phone_number: phoneNumber,
           amount,
           status: "FAILED",
@@ -217,6 +248,7 @@ export function createPaymentsRouter({ config, repo, gateway }) {
           error: gatewayRes.responseDescription || "Gateway rejected STK Push request.",
           transaction_id: failedTx.id,
           status: failedTx.status,
+          reference: failedTx.reference || null,
           attempt_group_id: failedTx.attempt_group_id,
           attempt_number: failedTx.attempt_number
         });
@@ -229,6 +261,7 @@ export function createPaymentsRouter({ config, repo, gateway }) {
         attempt_group_id: resolvedGroupId,
         attempt_number: attemptNumber,
         slot_label: slotLabel,
+        reference,
         phone_number: phoneNumber,
         amount,
         status: "PENDING",
@@ -246,6 +279,7 @@ export function createPaymentsRouter({ config, repo, gateway }) {
         phone_number: pendingTx.phone_number,
         amount: pendingTx.amount,
         slot_label: pendingTx.slot_label,
+        reference: pendingTx.reference || null,
         attempt_group_id: pendingTx.attempt_group_id,
         attempt_number: pendingTx.attempt_number
       });
@@ -292,6 +326,10 @@ export function createPaymentsRouter({ config, repo, gateway }) {
         resultDesc: parsed.resultDesc,
         receiptNumber: parsed.receiptNumber
       });
+
+      if (!result.duplicate && result.transaction) {
+        notifyTxUpdate(result.transaction);
+      }
 
       return res.status(200).json({
         status: "ok",
@@ -373,6 +411,10 @@ export function createPaymentsRouter({ config, repo, gateway }) {
         receiptNumber: parsed.receiptNumber
       });
 
+      if (!result.duplicate && result.transaction) {
+        notifyTxUpdate(result.transaction);
+      }
+
       return res.status(200).json({
         outcome: result.outcome,
         transaction: result.transaction
@@ -386,7 +428,8 @@ export function createPaymentsRouter({ config, repo, gateway }) {
     try {
       const status = typeof req.query.status === "string" ? req.query.status : "ALL";
       const q = typeof req.query.q === "string" ? req.query.q : "";
-      const rows = await repo.listAllForExport({ userId: req.user.id, status, q });
+      const { from, to } = parseDateRangeQuery(req.query);
+      const rows = await repo.listAllForExport({ userId: req.user.id, status, q, from, to });
 
       const headers = [
         "id",
@@ -398,7 +441,8 @@ export function createPaymentsRouter({ config, repo, gateway }) {
         "status",
         "mpesa_receipt_number",
         "result_desc",
-        "checkout_request_id"
+        "checkout_request_id",
+        "reference"
       ];
 
       const lines = [headers.join(",")];
@@ -409,6 +453,109 @@ export function createPaymentsRouter({ config, repo, gateway }) {
       res.setHeader("Content-Type", "text/csv; charset=utf-8");
       res.setHeader("Content-Disposition", 'attachment; filename="transactions.csv"');
       return res.status(200).send(lines.join("\r\n"));
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.get("/:id/events", requireAuth, async (req, res, next) => {
+    try {
+      const initialTx = await repo.findById(req.params.id, req.user.id);
+      if (!initialTx) {
+        return res.status(404).json({ error: "Transaction not found" });
+      }
+
+      res.setHeader("Content-Type", "text/event-stream");
+      res.setHeader("Cache-Control", "no-cache, no-transform");
+      res.setHeader("Connection", "keep-alive");
+      res.setHeader("X-Accel-Buffering", "no");
+      if (typeof res.flushHeaders === "function") {
+        res.flushHeaders();
+      }
+
+      let closed = false;
+      let latestTx = initialTx;
+      let unsubscribe = null;
+      let pollInterval = null;
+      let pingInterval = null;
+      let maxTimeout = null;
+
+      function isTerminalComplete(tx) {
+        return (
+          tx &&
+          tx.status !== "PENDING" &&
+          (tx.status !== "SUCCESS" ||
+            Boolean(tx.mpesa_receipt_number) ||
+            config.paymentProvider === "mock")
+        );
+      }
+
+      function sendStatus(tx) {
+        if (closed || !tx) return;
+        latestTx = tx;
+        res.write(`event: status\ndata: ${JSON.stringify(tx)}\n\n`);
+      }
+
+      function closeStream() {
+        if (closed) return;
+        closed = true;
+        if (unsubscribe) unsubscribe();
+        if (pollInterval) clearInterval(pollInterval);
+        if (pingInterval) clearInterval(pingInterval);
+        if (maxTimeout) clearTimeout(maxTimeout);
+        try {
+          res.end();
+        } catch {
+          // Ignore close errors
+        }
+      }
+
+      sendStatus(initialTx);
+      if (isTerminalComplete(initialTx)) {
+        closeStream();
+        return;
+      }
+
+      if (eventBus) {
+        unsubscribe = eventBus.subscribeTransaction(initialTx.id, (nextTx) => {
+          sendStatus(nextTx);
+          if (isTerminalComplete(nextTx)) {
+            closeStream();
+          }
+        });
+      }
+
+      pollInterval = setInterval(async () => {
+        if (closed) return;
+        try {
+          const fresh = await repo.findById(initialTx.id, req.user.id);
+          if (!fresh) {
+            closeStream();
+            return;
+          }
+          const synced = await syncTransactionStatus(fresh);
+          if (
+            synced &&
+            (synced.status !== latestTx.status ||
+              synced.mpesa_receipt_number !== latestTx.mpesa_receipt_number ||
+              synced.result_desc !== latestTx.result_desc)
+          ) {
+            sendStatus(synced);
+          }
+          if (isTerminalComplete(synced)) {
+            closeStream();
+          }
+        } catch {
+          // Ignore transient SSE poll errors
+        }
+      }, 3500);
+
+      pingInterval = setInterval(() => {
+        if (!closed) res.write(": ping\n\n");
+      }, 15_000);
+
+      maxTimeout = setTimeout(closeStream, 110_000);
+      req.on("close", closeStream);
     } catch (err) {
       return next(err);
     }
@@ -431,6 +578,7 @@ export function createPaymentsRouter({ config, repo, gateway }) {
     try {
       const status = typeof req.query.status === "string" ? req.query.status : "ALL";
       const q = typeof req.query.q === "string" ? req.query.q : "";
+      const { from, to } = parseDateRangeQuery(req.query);
       const page = Number(req.query.page || 1);
       const pageSize = Number(req.query.pageSize || 10);
 
@@ -438,6 +586,8 @@ export function createPaymentsRouter({ config, repo, gateway }) {
         userId: req.user.id,
         status,
         q,
+        from,
+        to,
         page,
         pageSize
       });

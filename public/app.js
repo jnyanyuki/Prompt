@@ -67,6 +67,8 @@ const authBusinessName = document.getElementById("authBusinessName");
 const authEmail = document.getElementById("authEmail");
 const authPassword = document.getElementById("authPassword");
 const authErrorBox = document.getElementById("authErrorBox");
+const authTotpField = document.getElementById("authTotpField");
+const authTotpCode = document.getElementById("authTotpCode");
 const authSubmitBtn = document.getElementById("authSubmitBtn");
 
 // Header profile controls
@@ -87,10 +89,14 @@ const adminStatUsers = document.getElementById("adminStatUsers");
 const adminStatTxBreakdown = document.getElementById("adminStatTxBreakdown");
 const adminTabUsers = document.getElementById("adminTabUsers");
 const adminTabTx = document.getElementById("adminTabTx");
+const adminTabShift = document.getElementById("adminTabShift");
 const adminTabCallbacks = document.getElementById("adminTabCallbacks");
+const adminTabAudit = document.getElementById("adminTabAudit");
 const adminPaneUsers = document.getElementById("adminPaneUsers");
 const adminPaneTx = document.getElementById("adminPaneTx");
+const adminPaneShift = document.getElementById("adminPaneShift");
 const adminPaneCallbacks = document.getElementById("adminPaneCallbacks");
+const adminPaneAudit = document.getElementById("adminPaneAudit");
 const adminUserSearch = document.getElementById("adminUserSearch");
 const adminToggleAddUserBtn = document.getElementById("adminToggleAddUserBtn");
 const adminAddUserForm = document.getElementById("adminAddUserForm");
@@ -113,9 +119,23 @@ const adminTxBody = document.getElementById("adminTxBody");
 const adminTxPrevBtn = document.getElementById("adminTxPrevBtn");
 const adminTxPageInfo = document.getElementById("adminTxPageInfo");
 const adminTxNextBtn = document.getElementById("adminTxNextBtn");
+const adminTxDatePresets = document.getElementById("adminTxDatePresets");
+const adminTxFromDate = document.getElementById("adminTxFromDate");
+const adminTxToDate = document.getElementById("adminTxToDate");
+
+const shiftDatePresets = document.getElementById("shiftDatePresets");
+const shiftFromDate = document.getElementById("shiftFromDate");
+const shiftToDate = document.getElementById("shiftToDate");
+const shiftRefreshBtn = document.getElementById("shiftRefreshBtn");
+const shiftTotalCollected = document.getElementById("shiftTotalCollected");
+const shiftTotalSuccess = document.getElementById("shiftTotalSuccess");
+const shiftTotalTx = document.getElementById("shiftTotalTx");
+const adminShiftBody = document.getElementById("adminShiftBody");
 
 const adminCallbacksRefreshBtn = document.getElementById("adminCallbacksRefreshBtn");
 const adminCallbacksBody = document.getElementById("adminCallbacksBody");
+const adminAuditRefreshBtn = document.getElementById("adminAuditRefreshBtn");
+const adminAuditBody = document.getElementById("adminAuditBody");
 
 const resetPasswordModal = document.getElementById("resetPasswordModal");
 const resetPwTargetSub = document.getElementById("resetPwTargetSub");
@@ -154,9 +174,43 @@ const profCurrentPassword = document.getElementById("profCurrentPassword");
 const profNewPassword = document.getElementById("profNewPassword");
 const passwordStatus = document.getElementById("passwordStatus");
 
+const totpStatusPill = document.getElementById("totpStatusPill");
+const totpEnableBox = document.getElementById("totpEnableBox");
+const totpSetupBtn = document.getElementById("totpSetupBtn");
+const totpSetupArea = document.getElementById("totpSetupArea");
+const totpSecretCode = document.getElementById("totpSecretCode");
+const totpUriCopyBtn = document.getElementById("totpUriCopyBtn");
+const totpVerifyForm = document.getElementById("totpVerifyForm");
+const totpVerifyCode = document.getElementById("totpVerifyCode");
+const totpDisableBox = document.getElementById("totpDisableBox");
+const totpDisableForm = document.getElementById("totpDisableForm");
+const totpDisablePassword = document.getElementById("totpDisablePassword");
+const totpDisableCode = document.getElementById("totpDisableCode");
+const totpStatusBanner = document.getElementById("totpStatusBanner");
+
+const refreshSessionsBtn = document.getElementById("refreshSessionsBtn");
+const activeSessionsList = document.getElementById("activeSessionsList");
+const sessionsStatusBanner = document.getElementById("sessionsStatusBanner");
+
+const receiptModal = document.getElementById("receiptModal");
+const closeReceiptModalBtn = document.getElementById("closeReceiptModalBtn");
+const receiptAmount = document.getElementById("receiptAmount");
+const receiptCode = document.getElementById("receiptCode");
+const receiptPhone = document.getElementById("receiptPhone");
+const receiptRef = document.getElementById("receiptRef");
+const receiptSlot = document.getElementById("receiptSlot");
+const receiptMerchant = document.getElementById("receiptMerchant");
+const receiptDate = document.getElementById("receiptDate");
+const copyReceiptBtn = document.getElementById("copyReceiptBtn");
+const printReceiptBtn = document.getElementById("printReceiptBtn");
+const receiptCopyStatus = document.getElementById("receiptCopyStatus");
+
 // Transaction table elements
 const searchInput = document.getElementById("searchInput");
 const statusFilter = document.getElementById("statusFilter");
+const txDatePresets = document.getElementById("txDatePresets");
+const txFromDate = document.getElementById("txFromDate");
+const txToDate = document.getElementById("txToDate");
 const refreshBtn = document.getElementById("refreshBtn");
 const exportCsvBtn = document.getElementById("exportCsvBtn");
 const maskToggleBtn = document.getElementById("maskToggleBtn");
@@ -295,7 +349,10 @@ function applyUserToUI(user, stats = null) {
     stopAllCardTimers();
     closeProfileModal();
     closeResetPwModal();
+    closeReceiptModal();
     setAdminViewVisible(false, { updateHistory: false });
+    if (authTotpField) authTotpField.classList.add("hidden");
+    if (authTotpCode) authTotpCode.value = "";
     adminToggleBtn.classList.add("hidden");
     consoleView.classList.add("hidden");
     authView.classList.remove("hidden");
@@ -348,6 +405,20 @@ function applyUserToUI(user, stats = null) {
     gatewayKeyStatusPill.className = "state-pill state-ready";
     gatewayKeyStatusPill.textContent = "Shared Platform Key";
   }
+
+  if (totpStatusPill && totpEnableBox && totpDisableBox) {
+    if (user.totp_enabled) {
+      totpStatusPill.className = "state-pill state-success";
+      totpStatusPill.textContent = "Enabled";
+      totpEnableBox.classList.add("hidden");
+      totpDisableBox.classList.remove("hidden");
+    } else {
+      totpStatusPill.className = "state-pill state-ready";
+      totpStatusPill.textContent = "Disabled";
+      totpEnableBox.classList.remove("hidden");
+      totpDisableBox.classList.add("hidden");
+    }
+  }
 }
 
 function handleUnauthorized() {
@@ -368,11 +439,18 @@ function openProfileModal() {
   hideInlineStatus(profileDetailsStatus);
   hideInlineStatus(gatewayKeyStatus);
   hideInlineStatus(passwordStatus);
+  hideInlineStatus(totpStatusBanner);
+  hideInlineStatus(sessionsStatusBanner);
+  if (totpSetupArea) totpSetupArea.classList.add("hidden");
   profGatewayKey.value = "";
   profCurrentPassword.value = "";
   profNewPassword.value = "";
+  if (totpVerifyCode) totpVerifyCode.value = "";
+  if (totpDisablePassword) totpDisablePassword.value = "";
+  if (totpDisableCode) totpDisableCode.value = "";
   profileModal.classList.remove("hidden");
 
+  loadUserSessions();
   apiFetch("/api/auth/me")
     .then((r) => (r.ok ? r.json() : null))
     .then((data) => {
@@ -383,6 +461,27 @@ function openProfileModal() {
 
 function closeProfileModal() {
   profileModal.classList.add("hidden");
+}
+
+let activeReceiptData = null;
+
+function openReceiptModal(tx) {
+  if (!tx || !receiptModal) return;
+  activeReceiptData = tx;
+  hideInlineStatus(receiptCopyStatus);
+  receiptAmount.textContent = `KES ${Number(tx.amount || 0).toLocaleString()}`;
+  receiptCode.textContent = tx.mpesa_receipt_number || "Pending receipt";
+  receiptPhone.textContent = state.maskPhones ? maskPhone(tx.phone_number) : tx.phone_number || "-";
+  receiptRef.textContent = tx.reference || "-";
+  receiptSlot.textContent = tx.slot_label || "-";
+  receiptMerchant.textContent = state.user?.business_name || state.user?.full_name || "STK Console";
+  receiptDate.textContent = formatTime(tx.updated_at || tx.created_at);
+  receiptModal.classList.remove("hidden");
+}
+
+function closeReceiptModal() {
+  activeReceiptData = null;
+  if (receiptModal) receiptModal.classList.add("hidden");
 }
 
 async function simulateOutcome(txId, outcome) {
@@ -415,6 +514,7 @@ function setupPromptCard(cardEl) {
   const form = cardEl.querySelector('[data-role="form"]');
   const phoneInput = form.elements.phone;
   const amountInput = form.elements.amount;
+  const refInput = form.elements.reference;
   const phoneHint = cardEl.querySelector('[data-role="phoneHint"]');
   const submitBtn = cardEl.querySelector('[data-role="submitBtn"]');
   const resetBtn = cardEl.querySelector('[data-role="resetBtn"]');
@@ -425,14 +525,24 @@ function setupPromptCard(cardEl) {
   let pollTimer = null;
   let elapsedTimer = null;
   let retryCountdownTimer = null;
+  let sseSource = null;
   let activeTxId = null;
   let currentAttemptGroupId = null;
   let currentAttemptNumber = 1;
   let lastPhone = "";
   let lastAmount = 0;
+  let lastReference = "";
   let autoRetryStopped = false;
 
   function stopTimers() {
+    if (sseSource) {
+      try {
+        sseSource.close();
+      } catch {
+        // Ignore close error
+      }
+      sseSource = null;
+    }
     if (pollTimer) {
       clearTimeout(pollTimer);
       pollTimer = null;
@@ -612,17 +722,27 @@ function setupPromptCard(cardEl) {
 
     if (tx.status === "SUCCESS") {
       setPill(tx.status);
+      const receiptActions = [
+        {
+          label: "Receipt",
+          onClick: () => openReceiptModal(tx)
+        }
+      ];
       if (tx.mpesa_receipt_number) {
         renderBanner(
           "success",
           `Payment confirmed — M-Pesa Receipt: ${tx.mpesa_receipt_number}`,
-          `KES ${Number(tx.amount).toLocaleString()} from ${maskPhone(tx.phone_number)}`
+          `KES ${Number(tx.amount).toLocaleString()} from ${maskPhone(tx.phone_number)}`,
+          null,
+          receiptActions
         );
       } else {
         renderBanner(
           "success",
           "Payment confirmed — awaiting M-Pesa receipt code",
-          `KES ${Number(tx.amount).toLocaleString()} from ${maskPhone(tx.phone_number)}`
+          `KES ${Number(tx.amount).toLocaleString()} from ${maskPhone(tx.phone_number)}`,
+          null,
+          receiptActions
         );
       }
       return true;
@@ -707,13 +827,43 @@ function setupPromptCard(cardEl) {
       }, delayMs);
     };
 
+    if (typeof window.EventSource === "function") {
+      try {
+        sseSource = new window.EventSource(`/api/payments/${encodeURIComponent(txId)}/events`);
+        sseSource.addEventListener("status", (event) => {
+          if (activeTxId !== txId || !state.user) return;
+          try {
+            const tx = JSON.parse(event.data);
+            if (handleResolvedTransaction(tx)) {
+              loadTransactions();
+            }
+          } catch {
+            // Ignore malformed SSE payload
+          }
+        });
+        sseSource.addEventListener("error", () => {
+          if (sseSource) {
+            sseSource.close();
+            sseSource = null;
+            if (activeTxId === txId && !pollTimer) {
+              scheduleNext(POLL_INTERVAL_MS);
+            }
+          }
+        });
+        return;
+      } catch {
+        sseSource = null;
+      }
+    }
+
     scheduleNext(INITIAL_POLL_DELAY_MS);
   }
 
-  async function initiateAttempt({ phone, amount, attemptGroupId, attemptNumber }) {
+  async function initiateAttempt({ phone, amount, reference = lastReference, attemptGroupId, attemptNumber }) {
     stopTimers();
     lastPhone = phone;
     lastAmount = amount;
+    lastReference = reference || "";
     currentAttemptGroupId = attemptGroupId;
     currentAttemptNumber = attemptNumber;
 
@@ -741,6 +891,7 @@ function setupPromptCard(cardEl) {
           phone_number: phone,
           amount,
           slot_label: slotLabel,
+          reference: lastReference || undefined,
           attempt_group_id: attemptGroupId,
           attempt_number: attemptNumber
         })
@@ -789,6 +940,7 @@ function setupPromptCard(cardEl) {
     currentAttemptNumber = 1;
     lastPhone = "";
     lastAmount = 0;
+    lastReference = "";
     autoRetryStopped = false;
     form.reset();
     phoneHint.className = "field-hint";
@@ -840,6 +992,7 @@ function setupPromptCard(cardEl) {
     await initiateAttempt({
       phone,
       amount,
+      reference: refInput ? refInput.value.trim() : "",
       attemptGroupId: generateUuid(),
       attemptNumber: 1
     });
@@ -906,6 +1059,17 @@ function createPromptCardElement(index) {
 
   fieldRow.append(phoneField, amountField);
 
+  const refField = document.createElement("div");
+  refField.className = "field field-ref";
+  const refInput = document.createElement("input");
+  refInput.id = `ref-${num}`;
+  refInput.name = "reference";
+  refInput.type = "text";
+  refInput.maxLength = 48;
+  refInput.placeholder = "Order / Invoice # (optional)";
+  refInput.setAttribute("aria-label", "Order or invoice reference (optional)");
+  refField.appendChild(refInput);
+
   const hint = document.createElement("p");
   hint.className = "field-hint";
   hint.dataset.role = "phoneHint";
@@ -925,7 +1089,7 @@ function createPromptCardElement(index) {
   resetBtn.textContent = "Reset";
   actions.append(submitBtn, resetBtn);
 
-  form.append(fieldRow, hint, actions);
+  form.append(fieldRow, refField, hint, actions);
 
   const banner = document.createElement("div");
   banner.className = "status-banner hidden";
@@ -1011,7 +1175,59 @@ function renderSummary(summary) {
 }
 
 function showActionsColumn() {
-  return state.simulatorEnabled || state.statusCheckEnabled;
+  return true;
+}
+
+function formatLocalYmd(dateObj) {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, "0");
+  const d = String(dateObj.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function computePresetRange(preset) {
+  const now = new Date();
+  if (preset === "today") {
+    const ymd = formatLocalYmd(now);
+    return { from: ymd, to: ymd };
+  }
+  if (preset === "yesterday") {
+    const y = new Date(now);
+    y.setDate(y.getDate() - 1);
+    const ymd = formatLocalYmd(y);
+    return { from: ymd, to: ymd };
+  }
+  if (preset === "7d") {
+    const start = new Date(now);
+    start.setDate(start.getDate() - 6);
+    return { from: formatLocalYmd(start), to: formatLocalYmd(now) };
+  }
+  return { from: "", to: "" };
+}
+
+function wireDatePresetBar(containerEl, fromInput, toInput, onChange) {
+  if (!containerEl || !fromInput || !toInput) return;
+  const setActive = (preset) => {
+    for (const btn of containerEl.querySelectorAll(".date-preset")) {
+      btn.classList.toggle("active", btn.dataset.preset === preset);
+    }
+  };
+  containerEl.addEventListener("click", (e) => {
+    const btn = e.target.closest(".date-preset");
+    if (!btn) return;
+    const preset = btn.dataset.preset || "all";
+    const { from, to } = computePresetRange(preset);
+    fromInput.value = from;
+    toInput.value = to;
+    setActive(preset);
+    onChange();
+  });
+  const handleManual = () => {
+    setActive(!fromInput.value && !toInput.value ? "all" : "");
+    onChange();
+  };
+  fromInput.addEventListener("change", handleManual);
+  toInput.addEventListener("change", handleManual);
 }
 
 function renderTransactionsTable(items) {
@@ -1049,6 +1265,13 @@ function renderTransactionsTable(items) {
       attemptBadge.textContent = `#${row.attempt_number}`;
       attemptBadge.title = `Retry attempt #${row.attempt_number}`;
       slotWrap.appendChild(attemptBadge);
+    }
+    if (row.reference) {
+      const refBadge = document.createElement("span");
+      refBadge.className = "ref-badge";
+      refBadge.textContent = row.reference;
+      refBadge.title = `Reference: ${row.reference}`;
+      slotWrap.appendChild(refBadge);
     }
     slotTd.appendChild(slotWrap);
     tr.appendChild(slotTd);
@@ -1136,29 +1359,33 @@ function renderTransactionsTable(items) {
         }
 
         actionTd.appendChild(wrap);
-      } else if (
-        state.statusCheckEnabled &&
-        row.status === "SUCCESS" &&
-        !row.mpesa_receipt_number
-      ) {
+      } else if (row.status === "SUCCESS") {
         const wrap = document.createElement("div");
         wrap.className = "row-actions";
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "btn btn-outline btn-xs";
-        btn.textContent = "Fetch Receipt";
-        btn.addEventListener("click", async () => {
-          btn.disabled = true;
-          btn.textContent = "Checking...";
-          try {
-            await checkTransactionStatus(row.id);
-            await loadTransactions();
-          } catch {
-            btn.disabled = false;
-            btn.textContent = "Fetch Receipt";
-          }
-        });
-        wrap.appendChild(btn);
+        if (state.statusCheckEnabled && !row.mpesa_receipt_number) {
+          const fetchBtn = document.createElement("button");
+          fetchBtn.type = "button";
+          fetchBtn.className = "btn btn-outline btn-xs";
+          fetchBtn.textContent = "Fetch Receipt";
+          fetchBtn.addEventListener("click", async () => {
+            fetchBtn.disabled = true;
+            fetchBtn.textContent = "Checking...";
+            try {
+              await checkTransactionStatus(row.id);
+              await loadTransactions();
+            } catch {
+              fetchBtn.disabled = false;
+              fetchBtn.textContent = "Fetch Receipt";
+            }
+          });
+          wrap.appendChild(fetchBtn);
+        }
+        const recBtn = document.createElement("button");
+        recBtn.type = "button";
+        recBtn.className = "btn btn-outline btn-xs";
+        recBtn.textContent = "Receipt";
+        recBtn.addEventListener("click", () => openReceiptModal(row));
+        wrap.appendChild(recBtn);
         actionTd.appendChild(wrap);
       } else {
         actionTd.textContent = "-";
@@ -1175,6 +1402,8 @@ async function loadTransactions() {
   const params = new URLSearchParams({
     status: statusFilter.value,
     q: searchInput.value.trim(),
+    from: txFromDate?.value || "",
+    to: txToDate?.value || "",
     page: String(state.page),
     pageSize: String(state.pageSize)
   });
@@ -1229,13 +1458,10 @@ async function loadConfig() {
 
     if (state.simulatorEnabled) {
       actionsColHeader.textContent = "Mock Actions";
-      actionsColHeader.classList.remove("hidden");
-    } else if (state.statusCheckEnabled) {
-      actionsColHeader.textContent = "Actions";
-      actionsColHeader.classList.remove("hidden");
     } else {
-      actionsColHeader.classList.add("hidden");
+      actionsColHeader.textContent = "Actions";
     }
+    actionsColHeader.classList.remove("hidden");
   } catch {
     envBadge.className = "env-badge env-mock";
     envBadge.textContent = "SANDBOX";
@@ -1279,6 +1505,8 @@ authForm.addEventListener("submit", async (e) => {
   if (isRegister) {
     payload.full_name = authFullName.value.trim();
     payload.business_name = authBusinessName.value.trim();
+  } else if (authTotpField && !authTotpField.classList.contains("hidden")) {
+    payload.totp_code = authTotpCode.value.trim();
   }
 
   authSubmitBtn.disabled = true;
@@ -1289,11 +1517,19 @@ authForm.addEventListener("submit", async (e) => {
       body: JSON.stringify(payload)
     });
     const data = await res.json().catch(() => ({}));
+    if (res.ok && data.requires_totp) {
+      if (authTotpField) authTotpField.classList.remove("hidden");
+      if (authTotpCode) authTotpCode.focus();
+      showInlineStatus(authErrorBox, "info", "Enter the 6-digit code from your authenticator app.");
+      return;
+    }
     if (!res.ok) {
+      if (data.requires_totp && authTotpField) authTotpField.classList.remove("hidden");
       showInlineStatus(authErrorBox, "error", data.error || "Authentication failed.");
       return;
     }
     authForm.reset();
+    if (authTotpField) authTotpField.classList.add("hidden");
     state.page = 1;
     applyUserToUI(data.user, data.stats);
     if (data.user?.role === "admin" && isAdminPath()) {
@@ -1326,6 +1562,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     if (!profileModal.classList.contains("hidden")) closeProfileModal();
     if (!resetPasswordModal.classList.contains("hidden")) closeResetPwModal();
+    if (receiptModal && !receiptModal.classList.contains("hidden")) closeReceiptModal();
   }
 });
 
@@ -1442,9 +1679,16 @@ maskToggleBtn.addEventListener("click", () => {
 exportCsvBtn.addEventListener("click", () => {
   const params = new URLSearchParams({
     status: statusFilter.value,
-    q: searchInput.value.trim()
+    q: searchInput.value.trim(),
+    from: txFromDate?.value || "",
+    to: txToDate?.value || ""
   });
   window.location.href = `/api/payments/export?${params.toString()}`;
+});
+
+wireDatePresetBar(txDatePresets, txFromDate, txToDate, () => {
+  state.page = 1;
+  loadTransactions();
 });
 
 prevPageBtn.addEventListener("click", () => {
@@ -1544,16 +1788,24 @@ function setAdminSubTab(tab) {
   adminTabUsers.setAttribute("aria-selected", String(tab === "users"));
   adminTabTx.classList.toggle("active", tab === "tx");
   adminTabTx.setAttribute("aria-selected", String(tab === "tx"));
+  adminTabShift.classList.toggle("active", tab === "shift");
+  adminTabShift.setAttribute("aria-selected", String(tab === "shift"));
   adminTabCallbacks.classList.toggle("active", tab === "callbacks");
   adminTabCallbacks.setAttribute("aria-selected", String(tab === "callbacks"));
+  adminTabAudit.classList.toggle("active", tab === "audit");
+  adminTabAudit.setAttribute("aria-selected", String(tab === "audit"));
 
   adminPaneUsers.classList.toggle("hidden", tab !== "users");
   adminPaneTx.classList.toggle("hidden", tab !== "tx");
+  adminPaneShift.classList.toggle("hidden", tab !== "shift");
   adminPaneCallbacks.classList.toggle("hidden", tab !== "callbacks");
+  adminPaneAudit.classList.toggle("hidden", tab !== "audit");
 
   if (tab === "users") loadAdminUsers();
   else if (tab === "tx") loadAdminTransactions();
+  else if (tab === "shift") loadAdminShiftSummary();
   else if (tab === "callbacks") loadAdminCallbacks();
+  else if (tab === "audit") loadAdminAuditLogs();
 }
 
 function openResetPwModal(user) {
@@ -1813,6 +2065,8 @@ async function loadAdminTransactions() {
     userId: adminTxUserFilter.value || "ALL",
     status: adminTxStatusFilter.value || "ALL",
     q: adminTxSearch.value.trim(),
+    from: adminTxFromDate?.value || "",
+    to: adminTxToDate?.value || "",
     page: String(state.adminTxPage),
     pageSize: String(state.adminTxPageSize)
   });
@@ -1827,6 +2081,108 @@ async function loadAdminTransactions() {
   adminTxPageInfo.textContent = `Page ${state.adminTxPage} of ${state.adminTxTotalPages} (${data.total || 0} records)`;
   adminTxPrevBtn.disabled = state.adminTxPage <= 1;
   adminTxNextBtn.disabled = state.adminTxPage >= state.adminTxTotalPages;
+}
+
+async function loadAdminShiftSummary() {
+  const params = new URLSearchParams({
+    from: shiftFromDate?.value || "",
+    to: shiftToDate?.value || ""
+  });
+  const res = await apiFetch(`/api/admin/shift-summary?${params.toString()}`);
+  if (!res.ok) return;
+  const data = await res.json();
+  const totals = data.totals || {};
+  shiftTotalCollected.textContent = `KES ${Number(totals.total_collected || 0).toLocaleString()}`;
+  shiftTotalSuccess.textContent = Number(totals.success_count || 0).toLocaleString();
+  shiftTotalTx.textContent = Number(totals.tx_count || 0).toLocaleString();
+
+  adminShiftBody.textContent = "";
+  const operators = data.operators || [];
+  if (operators.length === 0) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 7;
+    td.className = "empty-cell";
+    td.textContent = "No operators found for this date window.";
+    tr.appendChild(td);
+    adminShiftBody.appendChild(tr);
+    return;
+  }
+
+  for (const op of operators) {
+    const tr = document.createElement("tr");
+    const opTd = document.createElement("td");
+    const wrap = document.createElement("div");
+    wrap.className = "user-cell";
+    const nameEl = document.createElement("strong");
+    nameEl.textContent = op.full_name;
+    const emailEl = document.createElement("small");
+    emailEl.textContent = op.email;
+    wrap.append(nameEl, emailEl);
+    opTd.appendChild(wrap);
+
+    const bizTd = document.createElement("td");
+    bizTd.textContent = op.business_name || "-";
+    const txTd = document.createElement("td");
+    txTd.textContent = String(op.tx_count || 0);
+    const sucTd = document.createElement("td");
+    sucTd.className = "text-success";
+    sucTd.textContent = String(op.success_count || 0);
+    const penTd = document.createElement("td");
+    penTd.className = "text-pending";
+    penTd.textContent = String(op.pending_count || 0);
+    const failTd = document.createElement("td");
+    failTd.className = "text-failed";
+    failTd.textContent = String(op.failed_count || 0);
+    const colTd = document.createElement("td");
+    colTd.textContent = Number(op.total_collected || 0).toLocaleString();
+
+    tr.append(opTd, bizTd, txTd, sucTd, penTd, failTd, colTd);
+    adminShiftBody.appendChild(tr);
+  }
+}
+
+async function loadAdminAuditLogs() {
+  const res = await apiFetch("/api/admin/audit-logs?limit=50");
+  if (!res.ok) return;
+  const data = await res.json();
+  const logs = data.logs || [];
+
+  adminAuditBody.textContent = "";
+  if (logs.length === 0) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 6;
+    td.className = "empty-cell";
+    td.textContent = "No admin audit events recorded yet.";
+    tr.appendChild(td);
+    adminAuditBody.appendChild(tr);
+    return;
+  }
+
+  for (const log of logs) {
+    const tr = document.createElement("tr");
+    const timeTd = document.createElement("td");
+    timeTd.textContent = formatTime(log.created_at);
+    const actorTd = document.createElement("td");
+    actorTd.textContent = log.actor_email || "-";
+    const actTd = document.createElement("td");
+    const pill = document.createElement("span");
+    pill.className = "state-pill state-ready";
+    pill.textContent = log.action;
+    actTd.appendChild(pill);
+    const targetTd = document.createElement("td");
+    targetTd.textContent = log.target_email || "-";
+    const detTd = document.createElement("td");
+    detTd.className = "note-cell";
+    detTd.textContent = log.details || "-";
+    detTd.title = log.details || "";
+    const ipTd = document.createElement("td");
+    ipTd.className = "mono";
+    ipTd.textContent = log.ip_address || "-";
+    tr.append(timeTd, actorTd, actTd, targetTd, detTd, ipTd);
+    adminAuditBody.appendChild(tr);
+  }
 }
 
 async function loadAdminCallbacks() {
@@ -1884,7 +2240,176 @@ async function loadAdminAll() {
   await loadAdminOverview();
   if (state.adminActiveTab === "users") await loadAdminUsers();
   else if (state.adminActiveTab === "tx") await loadAdminTransactions();
-  else await loadAdminCallbacks();
+  else if (state.adminActiveTab === "shift") await loadAdminShiftSummary();
+  else if (state.adminActiveTab === "callbacks") await loadAdminCallbacks();
+  else await loadAdminAuditLogs();
+}
+
+async function loadUserSessions() {
+  if (!activeSessionsList || !state.user) return;
+  const res = await apiFetch("/api/profile/sessions");
+  if (!res.ok) return;
+  const data = await res.json();
+  const sessions = data.sessions || [];
+  activeSessionsList.textContent = "";
+
+  if (sessions.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "section-hint";
+    empty.textContent = "No active sessions found.";
+    activeSessionsList.appendChild(empty);
+    return;
+  }
+
+  for (const s of sessions) {
+    const item = document.createElement("div");
+    item.className = "session-item";
+    const meta = document.createElement("div");
+    meta.className = "session-meta";
+    const title = document.createElement("strong");
+    title.textContent = `${s.user_agent ? s.user_agent.slice(0, 48) : "Browser Session"}${s.is_current ? " (Current)" : ""}`;
+    const sub = document.createElement("small");
+    sub.textContent = `IP: ${s.ip_address || "-"} · Signed in ${formatTime(s.created_at)}`;
+    meta.append(title, sub);
+
+    const revokeBtn = document.createElement("button");
+    revokeBtn.type = "button";
+    revokeBtn.className = "btn btn-outline btn-xs";
+    revokeBtn.textContent = s.is_current ? "Sign Out" : "Revoke";
+    revokeBtn.addEventListener("click", async () => {
+      revokeBtn.disabled = true;
+      hideInlineStatus(sessionsStatusBanner);
+      const delRes = await apiFetch(`/api/profile/sessions/${encodeURIComponent(s.id)}`, {
+        method: "DELETE"
+      });
+      const delData = await delRes.json().catch(() => ({}));
+      if (!delRes.ok) {
+        showInlineStatus(sessionsStatusBanner, "error", delData.error || "Could not revoke session.");
+        revokeBtn.disabled = false;
+        return;
+      }
+      if (delData.revoked_current) {
+        applyUserToUI(null);
+        return;
+      }
+      showInlineStatus(sessionsStatusBanner, "success", "Session revoked.");
+      await loadUserSessions();
+    });
+
+    item.append(meta, revokeBtn);
+    activeSessionsList.appendChild(item);
+  }
+}
+
+let pendingTotpUri = "";
+
+if (totpSetupBtn) {
+  totpSetupBtn.addEventListener("click", async () => {
+    hideInlineStatus(totpStatusBanner);
+    const res = await apiFetch("/api/profile/2fa/setup", { method: "POST" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showInlineStatus(totpStatusBanner, "error", data.error || "Could not initialize 2FA.");
+      return;
+    }
+    pendingTotpUri = data.otpauth_uri || "";
+    totpSecretCode.textContent = data.secret || "";
+    totpSetupArea.classList.remove("hidden");
+    totpVerifyCode.focus();
+  });
+}
+
+if (totpUriCopyBtn) {
+  totpUriCopyBtn.addEventListener("click", async () => {
+    if (!pendingTotpUri || !navigator.clipboard) return;
+    try {
+      await navigator.clipboard.writeText(pendingTotpUri);
+      showInlineStatus(totpStatusBanner, "success", "Setup URI copied to clipboard.");
+    } catch {
+      showInlineStatus(totpStatusBanner, "error", "Copy failed; copy the secret manually.");
+    }
+  });
+}
+
+if (totpVerifyForm) {
+  totpVerifyForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    hideInlineStatus(totpStatusBanner);
+    const res = await apiFetch("/api/profile/2fa/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: totpVerifyCode.value.trim() })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showInlineStatus(totpStatusBanner, "error", data.error || "Verification failed.");
+      return;
+    }
+    totpVerifyCode.value = "";
+    totpSetupArea.classList.add("hidden");
+    applyUserToUI(data.user);
+    showInlineStatus(totpStatusBanner, "success", "Two-factor authentication enabled.");
+  });
+}
+
+if (totpDisableForm) {
+  totpDisableForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    hideInlineStatus(totpStatusBanner);
+    const res = await apiFetch("/api/profile/2fa/disable", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        current_password: totpDisablePassword.value,
+        code: totpDisableCode.value.trim()
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showInlineStatus(totpStatusBanner, "error", data.error || "Could not disable 2FA.");
+      return;
+    }
+    totpDisablePassword.value = "";
+    totpDisableCode.value = "";
+    applyUserToUI(data.user);
+    showInlineStatus(totpStatusBanner, "success", "Two-factor authentication disabled.");
+  });
+}
+
+if (refreshSessionsBtn) {
+  refreshSessionsBtn.addEventListener("click", loadUserSessions);
+}
+
+if (closeReceiptModalBtn) {
+  closeReceiptModalBtn.addEventListener("click", closeReceiptModal);
+}
+if (receiptModal) {
+  receiptModal.addEventListener("click", (e) => {
+    if (e.target === receiptModal) closeReceiptModal();
+  });
+}
+if (copyReceiptBtn) {
+  copyReceiptBtn.addEventListener("click", async () => {
+    if (!activeReceiptData || !navigator.clipboard) return;
+    const summary = [
+      `M-Pesa Receipt: ${activeReceiptData.mpesa_receipt_number || "Pending"}`,
+      `Amount: KES ${Number(activeReceiptData.amount || 0).toLocaleString()}`,
+      `Phone: ${state.maskPhones ? maskPhone(activeReceiptData.phone_number) : activeReceiptData.phone_number}`,
+      activeReceiptData.reference ? `Reference: ${activeReceiptData.reference}` : null,
+      `Date: ${formatTime(activeReceiptData.updated_at || activeReceiptData.created_at)}`
+    ]
+      .filter(Boolean)
+      .join("\n");
+    try {
+      await navigator.clipboard.writeText(summary);
+      showInlineStatus(receiptCopyStatus, "success", "Receipt details copied.");
+    } catch {
+      showInlineStatus(receiptCopyStatus, "error", "Could not copy receipt.");
+    }
+  });
+}
+if (printReceiptBtn) {
+  printReceiptBtn.addEventListener("click", () => window.print());
 }
 
 adminToggleBtn.addEventListener("click", () => {
@@ -1898,7 +2423,26 @@ window.addEventListener("popstate", () => {
 adminRefreshAllBtn.addEventListener("click", loadAdminAll);
 adminTabUsers.addEventListener("click", () => setAdminSubTab("users"));
 adminTabTx.addEventListener("click", () => setAdminSubTab("tx"));
+adminTabShift.addEventListener("click", () => setAdminSubTab("shift"));
 adminTabCallbacks.addEventListener("click", () => setAdminSubTab("callbacks"));
+adminTabAudit.addEventListener("click", () => setAdminSubTab("audit"));
+
+if (shiftFromDate && shiftToDate) {
+  const todayRange = computePresetRange("today");
+  shiftFromDate.value = todayRange.from;
+  shiftToDate.value = todayRange.to;
+  wireDatePresetBar(shiftDatePresets, shiftFromDate, shiftToDate, loadAdminShiftSummary);
+}
+if (shiftRefreshBtn) {
+  shiftRefreshBtn.addEventListener("click", loadAdminShiftSummary);
+}
+if (adminAuditRefreshBtn) {
+  adminAuditRefreshBtn.addEventListener("click", loadAdminAuditLogs);
+}
+wireDatePresetBar(adminTxDatePresets, adminTxFromDate, adminTxToDate, () => {
+  state.adminTxPage = 1;
+  loadAdminTransactions();
+});
 
 let adminUserDebounce = null;
 adminUserSearch.addEventListener("input", () => {
@@ -1963,7 +2507,9 @@ adminTxExportBtn.addEventListener("click", () => {
   const params = new URLSearchParams({
     userId: adminTxUserFilter.value || "ALL",
     status: adminTxStatusFilter.value || "ALL",
-    q: adminTxSearch.value.trim()
+    q: adminTxSearch.value.trim(),
+    from: adminTxFromDate?.value || "",
+    to: adminTxToDate?.value || ""
   });
   window.location.href = `/api/admin/transactions/export?${params.toString()}`;
 });

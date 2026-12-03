@@ -71,7 +71,11 @@ export function loadConfig(overrides = {}) {
     adminPassword: String(env.ADMIN_PASSWORD || ""),
     adminName: String(env.ADMIN_NAME || "Platform Administrator").trim() || "Platform Administrator",
     cronSecret: String(env.CRON_SECRET || "").trim(),
-    pgPoolMax: Number(env.PG_POOL_MAX || (env.VERCEL ? 5 : 10))
+    pgPoolMax: Number(env.PG_POOL_MAX || (env.VERCEL ? 5 : 10)),
+    skipStartupMigrations: String(env.SKIP_STARTUP_MIGRATIONS || "").trim().toLowerCase() === "true",
+    upstashRedisRestUrl: String(env.UPSTASH_REDIS_REST_URL || "").trim().replace(/\/+$/, ""),
+    upstashRedisRestToken: String(env.UPSTASH_REDIS_REST_TOKEN || "").trim(),
+    alertWebhookUrl: String(env.ALERT_WEBHOOK_URL || "").trim()
   };
 
   if (config.paymentProvider === "printpay" && !config.printpayApiKey) {

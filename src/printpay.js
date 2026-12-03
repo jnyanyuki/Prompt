@@ -145,13 +145,17 @@ export function createPrintPayGateway(config, fetchImpl = globalThis.fetch) {
     };
   }
 
-  async function queryStkStatus(checkoutRequestId) {
+  async function queryStkStatus(checkoutRequestId, { apiKeyOverride = null } = {}) {
     if (!checkoutRequestId) return null;
 
     const url = `${baseUrl}/stk_push?check_status=${encodeURIComponent(checkoutRequestId)}`;
+    const headers = { Accept: "application/json" };
+    if (apiKeyOverride) {
+      headers["X-Api-Key"] = apiKeyOverride;
+    }
     const res = await fetchImpl(url, {
       method: "GET",
-      headers: { Accept: "application/json" },
+      headers,
       signal: AbortSignal.timeout(30_000)
     });
 

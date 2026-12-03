@@ -12,7 +12,11 @@ import {
   validateFullName,
   validatePassword
 } from "./auth.js";
-import { escapeCsvCell, normalizePhone } from "../validation.js";
+import { escapeCsvCell, normalizePhone, parseDateRangeQuery } from "../validation.js";
+
+function clientIp(req) {
+  return String(req.ip || "").replace(/^::ffff:/, "").slice(0, 64);
+}
 
 /**
  * Create Admin Panel routes (/api/admin/*) protected by session auth and admin RBAC.
@@ -100,6 +104,16 @@ export function createAdminRouter({ repo }) {
         role
       });
 
+      await repo.recordAuditLog({
+        actorId: req.user.id,
+        actorEmail: req.user.email,
+        action: "create_user",
+        targetUserId: created.id,
+        targetEmail: created.email,
+        details: `role=${created.role}`,
+        ipAddress: clientIp(req)
+      });
+
       return res.status(201).json({ user: sanitizeUser(created) });
     } catch (err) {
       if (err?.code === "23505" || /UNIQUE constraint failed/i.test(err?.message || "")) {
@@ -167,6 +181,16 @@ export function createAdminRouter({ repo }) {
         await repo.deleteAllUserSessions(target.id);
       }
 
+      await repo.recordAuditLog({
+        actorId: req.user.id,
+        actorEmail: req.user.email,
+        action: hasActive && !hasRole ? (nextActive ? "reactivate_user" : "suspend_user") : "update_user",
+        targetUserId: updated.id,
+        targetEmail: updated.email,
+        details: `role=${target.role}->${updated.role}, active=${updated.is_active !== false && updated.is_active !== 0}`,
+        ipAddress: clientIp(req)
+      });
+
       return res.status(200).json({ user: sanitizeUser(updated) });
     } catch (err) {
       return next(err);
@@ -196,6 +220,16 @@ export function createAdminRouter({ repo }) {
         await repo.deleteAllUserSessions(target.id);
       }
 
+      await repo.recordAuditLog({
+        actorId: req.user.id,
+        actorEmail: req.user.email,
+        action: "reset_password",
+        targetUserId: target.id,
+        targetEmail: target.email,
+        details: "Password reset and sessions revoked",
+        ipAddress: clientIp(req)
+      });
+
       return res.status(200).json({ ok: true });
     } catch (err) {
       return next(err);
@@ -207,10 +241,11 @@ export function createAdminRouter({ repo }) {
       const userId = typeof req.query.userId === "string" ? req.query.userId : "ALL";
       const status = typeof req.query.status === "string" ? req.query.status : "ALL";
       const q = typeof req.query.q === "string" ? req.query.q : "";
+      const { from, to } = parseDateRangeQuery(req.query);
       const page = Number(req.query.page || 1);
       const pageSize = Number(req.query.pageSize || 15);
 
-      const result = await repo.listAdminTransactions({ userId, status, q, page, pageSize });
+      const result = await repo.listAdminTransactions({ userId, status, q, from, to, page, pageSize });
       return res.status(200).json(result);
     } catch (err) {
       return next(err);
@@ -222,8 +257,17 @@ export function createAdminRouter({ repo }) {
       const userId = typeof req.query.userId === "string" ? req.query.userId : "ALL";
       const status = typeof req.query.status === "string" ? req.query.status : "ALL";
       const q = typeof req.query.q === "string" ? req.query.q : "";
+      const { from, to } = parseDateRangeQuery(req.query);
 
-      const rows = await repo.listAdminTransactionsForExport({ userId, status, q });
+      const rows = await repo.listAdminTransactionsForExport({ userId, status, q, from, to });
+
+      await repo.recordAuditLog({
+        actorId: req.user.id,
+        actorEmail: req.user.email,
+        action: "export_csv",
+        details: `rows=${rows.length}, status=${status}, userId=${userId}`,
+        ipAddress: clientIp(req)
+      });
 
       const headers = [
         "id",
@@ -237,7 +281,8 @@ export function createAdminRouter({ repo }) {
         "status",
         "mpesa_receipt_number",
         "result_desc",
-        "checkout_request_id"
+        "checkout_request_id",
+        "reference"
       ];
 
       const lines = [headers.join(",")];
@@ -248,6 +293,26 @@ export function createAdminRouter({ repo }) {
       res.setHeader("Content-Type", "text/csv; charset=utf-8");
       res.setHeader("Content-Disposition", 'attachment; filename="all-transactions.csv"');
       return res.status(200).send(lines.join("\r\n"));
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.get("/shift-summary", async (req, res, next) => {
+    try {
+      const { from, to } = parseDateRangeQuery(req.query);
+      const summary = await repo.getShiftSummary({ from, to });
+      return res.status(200).json({ from: from || null, to: to || null, ...summary });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.get("/audit-logs", async (req, res, next) => {
+    try {
+      const limit = Number(req.query.limit || 50);
+      const logs = await repo.listAdminAuditLogs(limit);
+      return res.status(200).json({ logs });
     } catch (err) {
       return next(err);
     }

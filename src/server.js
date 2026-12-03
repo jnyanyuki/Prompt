@@ -27,7 +27,7 @@ const server = app.listen(config.port, () => {
   );
   if (config.paymentProvider !== "mock" && config.reconcileIntervalMs > 0) {
     reconcileTimer = setInterval(
-      () => reconcileStalePending({ repo, gateway }),
+      () => reconcileStalePending({ repo, gateway, config }),
       config.reconcileIntervalMs
     );
     reconcileTimer.unref();

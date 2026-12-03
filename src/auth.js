@@ -178,6 +178,7 @@ export function sanitizeUser(row) {
     prompt_labels: parsePromptLabels(row.prompt_labels_json),
     has_custom_api_key: Boolean(row.gateway_api_key_enc),
     gateway_key_last4: row.gateway_key_last4 || null,
+    totp_enabled: Boolean(row.totp_enabled),
     created_at: row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at,
     updated_at: row.updated_at instanceof Date ? row.updated_at.toISOString() : row.updated_at
   };

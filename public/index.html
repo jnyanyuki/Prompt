@@ -57,6 +57,12 @@
               placeholder="Minimum 8 characters" required />
           </div>
 
+          <div id="authTotpField" class="field hidden">
+            <label for="authTotpCode">Authenticator Code (2FA)</label>
+            <input id="authTotpCode" name="totp_code" type="text" inputmode="numeric" maxlength="6"
+              autocomplete="one-time-code" placeholder="6-digit code from your authenticator app" />
+          </div>
+
           <div id="authErrorBox" class="status-banner status-error hidden" role="alert"></div>
 
           <button id="authSubmitBtn" type="submit" class="btn btn-primary">Sign In</button>
@@ -130,6 +136,10 @@
                       placeholder="e.g. 100" required />
                   </div>
                 </div>
+                <div class="field field-ref">
+                  <input id="ref-1" name="reference" type="text" maxlength="48"
+                    placeholder="Order / Invoice # (optional)" aria-label="Order or invoice reference (optional)" />
+                </div>
                 <p class="field-hint" data-role="phoneHint">Format: 07XXXXXXXX or 2547XXXXXXXX</p>
                 <div class="form-actions">
                   <button type="submit" class="btn btn-primary" data-role="submitBtn">Send STK Push</button>
@@ -158,6 +168,10 @@
                       placeholder="e.g. 250" required />
                   </div>
                 </div>
+                <div class="field field-ref">
+                  <input id="ref-2" name="reference" type="text" maxlength="48"
+                    placeholder="Order / Invoice # (optional)" aria-label="Order or invoice reference (optional)" />
+                </div>
                 <p class="field-hint" data-role="phoneHint">Format: 07XXXXXXXX or 2547XXXXXXXX</p>
                 <div class="form-actions">
                   <button type="submit" class="btn btn-primary" data-role="submitBtn">Send STK Push</button>
@@ -185,6 +199,10 @@
                     <input id="amount-3" name="amount" type="number" min="1" max="250000" step="1"
                       placeholder="e.g. 500" required />
                   </div>
+                </div>
+                <div class="field field-ref">
+                  <input id="ref-3" name="reference" type="text" maxlength="48"
+                    placeholder="Order / Invoice # (optional)" aria-label="Order or invoice reference (optional)" />
                 </div>
                 <p class="field-hint" data-role="phoneHint">Format: 07XXXXXXXX or 2547XXXXXXXX</p>
                 <div class="form-actions">
@@ -230,7 +248,7 @@
           </div>
 
           <div class="filter-bar">
-            <input id="searchInput" type="search" placeholder="Search by phone, receipt code, or prompt slot..."
+            <input id="searchInput" type="search" placeholder="Search phone, receipt, reference, or slot..."
               aria-label="Search transactions" />
             <select id="statusFilter" aria-label="Filter by status">
               <option value="ALL">All Statuses</option>
@@ -240,6 +258,19 @@
               <option value="CANCELLED">Cancelled</option>
               <option value="TIMED_OUT">Timed Out</option>
             </select>
+          </div>
+
+          <div class="date-filter-row">
+            <div id="txDatePresets" class="date-presets" role="group" aria-label="Quick date range">
+              <button type="button" class="btn btn-outline btn-xs date-preset active" data-preset="all">All Time</button>
+              <button type="button" class="btn btn-outline btn-xs date-preset" data-preset="today">Today</button>
+              <button type="button" class="btn btn-outline btn-xs date-preset" data-preset="yesterday">Yesterday</button>
+              <button type="button" class="btn btn-outline btn-xs date-preset" data-preset="7d">Last 7 Days</button>
+            </div>
+            <div class="date-inputs">
+              <label class="date-label">From <input id="txFromDate" type="date" aria-label="From date" /></label>
+              <label class="date-label">To <input id="txToDate" type="date" aria-label="To date" /></label>
+            </div>
           </div>
 
           <div class="table-wrap">
@@ -252,7 +283,7 @@
                   <th>Amount (KES)</th>
                   <th>Status</th>
                   <th>M-Pesa Receipt</th>
-                  <th id="actionsColHeader" class="hidden">Actions</th>
+                  <th id="actionsColHeader">Actions</th>
                 </tr>
               </thead>
               <tbody id="txTableBody">
@@ -310,8 +341,14 @@
             <button id="adminTabTx" type="button" role="tab" aria-selected="false" class="admin-tab">
               All Transactions
             </button>
+            <button id="adminTabShift" type="button" role="tab" aria-selected="false" class="admin-tab">
+              Shift Summary
+            </button>
             <button id="adminTabCallbacks" type="button" role="tab" aria-selected="false" class="admin-tab">
               Webhook Logs
+            </button>
+            <button id="adminTabAudit" type="button" role="tab" aria-selected="false" class="admin-tab">
+              Audit Log
             </button>
           </div>
 
@@ -395,9 +432,22 @@
                 <option value="CANCELLED">Cancelled</option>
                 <option value="TIMED_OUT">Timed Out</option>
               </select>
-              <input id="adminTxSearch" type="search" placeholder="Search phone, receipt, slot, or operator..." aria-label="Search all transactions" />
+              <input id="adminTxSearch" type="search" placeholder="Search phone, receipt, ref, slot, or operator..." aria-label="Search all transactions" />
               <button id="adminTxRefreshBtn" type="button" class="btn btn-outline">Refresh</button>
               <button id="adminTxExportBtn" type="button" class="btn btn-outline">Export All CSV</button>
+            </div>
+
+            <div class="date-filter-row">
+              <div id="adminTxDatePresets" class="date-presets" role="group" aria-label="Admin transaction date range">
+                <button type="button" class="btn btn-outline btn-xs date-preset active" data-preset="all">All Time</button>
+                <button type="button" class="btn btn-outline btn-xs date-preset" data-preset="today">Today</button>
+                <button type="button" class="btn btn-outline btn-xs date-preset" data-preset="yesterday">Yesterday</button>
+                <button type="button" class="btn btn-outline btn-xs date-preset" data-preset="7d">Last 7 Days</button>
+              </div>
+              <div class="date-inputs">
+                <label class="date-label">From <input id="adminTxFromDate" type="date" aria-label="Admin from date" /></label>
+                <label class="date-label">To <input id="adminTxToDate" type="date" aria-label="Admin to date" /></label>
+              </div>
             </div>
 
             <div class="table-wrap">
@@ -428,6 +478,57 @@
             </div>
           </div>
 
+          <!-- Shift Summary Pane -->
+          <div id="adminPaneShift" class="admin-pane hidden">
+            <div class="date-filter-row">
+              <div id="shiftDatePresets" class="date-presets" role="group" aria-label="Shift summary date range">
+                <button type="button" class="btn btn-outline btn-xs date-preset active" data-preset="today">Today</button>
+                <button type="button" class="btn btn-outline btn-xs date-preset" data-preset="yesterday">Yesterday</button>
+                <button type="button" class="btn btn-outline btn-xs date-preset" data-preset="7d">Last 7 Days</button>
+                <button type="button" class="btn btn-outline btn-xs date-preset" data-preset="all">All Time</button>
+              </div>
+              <div class="date-inputs">
+                <label class="date-label">From <input id="shiftFromDate" type="date" aria-label="Shift from date" /></label>
+                <label class="date-label">To <input id="shiftToDate" type="date" aria-label="Shift to date" /></label>
+                <button id="shiftRefreshBtn" type="button" class="btn btn-outline btn-xs">Refresh</button>
+              </div>
+            </div>
+            <div class="summary-grid" aria-label="Shift totals">
+              <div class="metric-box">
+                <span class="metric-label">Shift Collected</span>
+                <strong id="shiftTotalCollected" class="metric-value">KES 0</strong>
+              </div>
+              <div class="metric-box">
+                <span class="metric-label">Successful Prompts</span>
+                <strong id="shiftTotalSuccess" class="metric-value text-success">0</strong>
+              </div>
+              <div class="metric-box">
+                <span class="metric-label">Total Attempts</span>
+                <strong id="shiftTotalTx" class="metric-value">0</strong>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Operator</th>
+                    <th>Business</th>
+                    <th>Attempts</th>
+                    <th>Success</th>
+                    <th>Pending</th>
+                    <th>Unsuccessful</th>
+                    <th>Collected (KES)</th>
+                  </tr>
+                </thead>
+                <tbody id="adminShiftBody">
+                  <tr>
+                    <td colspan="7" class="empty-cell">Loading shift summary...</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
           <!-- Webhook Logs Pane -->
           <div id="adminPaneCallbacks" class="admin-pane hidden">
             <div class="admin-pane-toolbar">
@@ -448,6 +549,33 @@
                 <tbody id="adminCallbacksBody">
                   <tr>
                     <td colspan="5" class="empty-cell">Loading callback logs...</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Admin Audit Log Pane -->
+          <div id="adminPaneAudit" class="admin-pane hidden">
+            <div class="admin-pane-toolbar">
+              <span class="section-hint">Immutable audit trail of admin actions (latest 50).</span>
+              <button id="adminAuditRefreshBtn" type="button" class="btn btn-outline">Refresh Audit Log</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Actor</th>
+                    <th>Action</th>
+                    <th>Target</th>
+                    <th>Details</th>
+                    <th>IP</th>
+                  </tr>
+                </thead>
+                <tbody id="adminAuditBody">
+                  <tr>
+                    <td colspan="6" class="empty-cell">Loading audit log...</td>
                   </tr>
                 </tbody>
               </table>
@@ -566,6 +694,85 @@
             <button type="submit" class="btn btn-outline">Update Password</button>
           </div>
         </form>
+
+        <div class="profile-section">
+          <div class="section-title-row">
+            <h3>Two-Factor Authentication (2FA)</h3>
+            <span id="totpStatusPill" class="state-pill state-ready">Disabled</span>
+          </div>
+          <p class="section-hint">Protect sign-ins with a 6-digit TOTP authenticator app.</p>
+          <div id="totpEnableBox">
+            <button id="totpSetupBtn" type="button" class="btn btn-outline btn-xs">Set Up 2FA</button>
+            <div id="totpSetupArea" class="totp-setup-box hidden">
+              <p class="section-hint">Add this secret key or URI to your authenticator app, then enter the 6-digit code:</p>
+              <div class="totp-secret-row">
+                <code id="totpSecretCode" class="mono"></code>
+                <button id="totpUriCopyBtn" type="button" class="btn btn-outline btn-xs">Copy Setup URI</button>
+              </div>
+              <form id="totpVerifyForm" class="totp-inline-form" novalidate>
+                <input id="totpVerifyCode" type="text" inputmode="numeric" maxlength="6" placeholder="6-digit code" required />
+                <button type="submit" class="btn btn-primary btn-xs">Enable 2FA</button>
+              </form>
+            </div>
+          </div>
+          <div id="totpDisableBox" class="hidden">
+            <form id="totpDisableForm" class="profile-two-col" novalidate>
+              <div class="field">
+                <label for="totpDisablePassword">Current Password</label>
+                <input id="totpDisablePassword" type="password" placeholder="Current password" required />
+              </div>
+              <div class="field">
+                <label for="totpDisableCode">6-Digit Code</label>
+                <input id="totpDisableCode" type="text" inputmode="numeric" maxlength="6" placeholder="Authenticator code" required />
+              </div>
+              <div class="form-actions">
+                <button type="submit" class="btn btn-outline btn-xs">Disable 2FA</button>
+              </div>
+            </form>
+          </div>
+          <div id="totpStatusBanner" class="status-banner hidden"></div>
+        </div>
+
+        <div class="profile-section">
+          <div class="section-title-row">
+            <h3>Active Sessions</h3>
+            <button id="refreshSessionsBtn" type="button" class="btn btn-outline btn-xs">Refresh</button>
+          </div>
+          <div id="activeSessionsList" class="sessions-list"></div>
+          <div id="sessionsStatusBanner" class="status-banner hidden"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Printable Receipt Modal -->
+  <div id="receiptModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="receiptModalTitle">
+    <div class="card modal-card modal-sm receipt-card">
+      <div class="modal-header no-print">
+        <div>
+          <h2 id="receiptModalTitle">Payment Receipt</h2>
+          <p class="section-hint">Confirmed Mobile Money Settlement</p>
+        </div>
+        <button id="closeReceiptModalBtn" type="button" class="btn btn-outline btn-xs">Close</button>
+      </div>
+      <div class="receipt-body">
+        <div class="receipt-amount-hero">
+          <span class="metric-label">Amount Paid</span>
+          <strong id="receiptAmount">KES 0</strong>
+        </div>
+        <dl class="receipt-dl">
+          <div><dt>M-Pesa Receipt</dt><dd id="receiptCode" class="mono">-</dd></div>
+          <div><dt>Phone Number</dt><dd id="receiptPhone" class="mono">-</dd></div>
+          <div><dt>Reference</dt><dd id="receiptRef">-</dd></div>
+          <div><dt>Prompt Slot</dt><dd id="receiptSlot">-</dd></div>
+          <div><dt>Merchant</dt><dd id="receiptMerchant">-</dd></div>
+          <div><dt>Date &amp; Time</dt><dd id="receiptDate">-</dd></div>
+        </dl>
+      </div>
+      <div id="receiptCopyStatus" class="status-banner hidden no-print"></div>
+      <div class="form-actions no-print">
+        <button id="copyReceiptBtn" type="button" class="btn btn-outline">Copy Receipt</button>
+        <button id="printReceiptBtn" type="button" class="btn btn-primary">Print Receipt</button>
       </div>
     </div>
   </div>

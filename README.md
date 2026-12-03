@@ -9,19 +9,19 @@ A lean, single-page M-Pesa STK Push payment prompt system built with **Node.js**
   - Per-user data isolation: each operator sees and exports only their own payment prompts and summary metrics (first registered user receives `admin` role and claims any pre-existing unassigned records).
   - Editable operator profile (`PATCH /api/profile`) including full name, business/counter name, contact phone, and custom labels for the 3 prompt slots.
   - Optional per-profile Merchant API key override (`PUT /api/profile/gateway-key`), encrypted at rest with AES-256-GCM (`PROFILE_ENCRYPTION_KEY`), defaulting to the shared `.env` key when unset.
-  - Password change (`PUT /api/profile/password`) that automatically revokes other active sessions.
+  - Password change (`PUT /api/profile/password`) that automatically revokes other active sessions, active session management (`GET /api/profile/sessions`, `DELETE /api/profile/sessions/:id`), and optional TOTP two-factor authentication (`POST /api/profile/2fa/setup`, `/verify`, `/disable`).
 - **Admin Panel (`role=admin`):**
-  - Role-based access control protecting `/api/admin/*` endpoints and dedicated single-page Admin Panel views for admin accounts.
+  - Role-based access control protecting `/api/admin/*` endpoints and dedicated `/admin` route & Admin Panel views for admin accounts.
   - Supports environment-seeded superuser bootstrap on startup (`ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME` in `.env`), disabling public first-user admin claiming whenever `ADMIN_EMAIL` is set.
-  - Platform-wide overview metrics, operator lifecycle management (create operators, toggle `admin`/`user` roles, suspend/reactivate accounts, reset passwords with session revocation), cross-user transaction ledger with CSV export, and inbound webhook audit logs.
-- **Three Ready Input Groups:** Submit up to three independent payment prompts concurrently, each with inline phone/amount validation, request-flight locking, `Idempotency-Key` protection, and an isolated live polling status banner.
+  - Platform-wide overview metrics, operator lifecycle management (create operators, toggle `admin`/`user` roles, suspend/reactivate accounts, reset passwords with session revocation), cross-user date-filterable transaction ledger with CSV export, per-operator **Shift Summary**, inbound webhook logs, and immutable **Audit Log**.
+- **Responsive Prompt Decks & Live SSE Updates:** Defaults to 1 deck (up to 4) on mobile and 3-deck sets (up to 12) on desktop, with optional `Order / Invoice #` reference tracking, printable receipt modal, Server-Sent Events (`GET /api/payments/:id/events`) with automatic polling fallback, and `Idempotency-Key` protection.
 - **1037 Resilience & Guardrails:**
   - Single-active-`PENDING`-prompt-per-phone guard and `attempt_group_id` double-charge protection.
   - 5-second initial status-check grace delay followed by 3.5s polling.
   - Automatic retry countdown (up to 2 retries with 6s cooldown, **Retry Now**, and **Stop** buttons) when a handset times out with `1037`.
   - Tracks `attempt_number` on records and CSV exports.
 - **Receipt Validation & Safe Backfill:** Validates genuine alphanumeric M-Pesa receipt codes (`sanitizeMpesaReceipt`) so descriptive notes are kept in `result_desc` and real receipts can be backfilled via webhook callback or status check.
-- **Security Hardening:** Helmet CSP headers, rate-limited auth and `/api/payments/stk-push` endpoints, timing-safe callback token authentication (`?token=...` or `x-callback-token`), optional callback IP allowlist, and zero inline `innerHTML` rendering in the UI.
+- **Security Hardening:** Helmet CSP headers, correlation request IDs (`X-Request-Id`), structured JSON logs & optional `ALERT_WEBHOOK_URL` alerts, rate-limited auth and `/api/payments/stk-push` endpoints (with optional Upstash Redis REST store), timing-safe callback token authentication (`?token=...` or `x-callback-token`), optional callback IP allowlist, and zero inline `innerHTML` rendering in the UI.
 
 ## Quick Start
 
@@ -29,6 +29,7 @@ Requires **Node.js 22.5+** (tested on Node 24).
 
 ```bash
 npm install
+npm run db:migrate   # Optional standalone migration (Postgres/SQLite)
 npm start
 ```
 

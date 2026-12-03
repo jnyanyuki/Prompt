@@ -60,13 +60,22 @@ function createPostgresRepository({ runtimeConnStr, ddlConnStr, pgPoolMax = 10 }
     connectionTimeoutMillis: 10_000
   });
 
-  function buildPgFilterWhere(status, q, userId = null) {
+  function buildPgFilterWhere(status, q, userId = null, { from = "", to = "" } = {}) {
     const clauses = [];
     const params = [];
 
     if (userId) {
       params.push(userId);
       clauses.push(`user_id = $${params.length}`);
+    }
+
+    if (from) {
+      params.push(from);
+      clauses.push(`created_at >= $${params.length}::timestamptz`);
+    }
+    if (to) {
+      params.push(to);
+      clauses.push(`created_at <= $${params.length}::timestamptz`);
     }
 
     const normalizedStatus = String(status || "ALL").toUpperCase();
@@ -80,7 +89,7 @@ function createPostgresRepository({ runtimeConnStr, ddlConnStr, pgPoolMax = 10 }
       params.push(`%${search}%`);
       const idx = params.length;
       clauses.push(
-        `(phone_number ILIKE $${idx} OR COALESCE(mpesa_receipt_number, '') ILIKE $${idx} OR COALESCE(slot_label, '') ILIKE $${idx})`
+        `(phone_number ILIKE $${idx} OR COALESCE(mpesa_receipt_number, '') ILIKE $${idx} OR COALESCE(slot_label, '') ILIKE $${idx} OR COALESCE(reference, '') ILIKE $${idx})`
       );
     }
 
@@ -111,11 +120,15 @@ function createPostgresRepository({ runtimeConnStr, ddlConnStr, pgPoolMax = 10 }
             prompt_labels_json TEXT NOT NULL DEFAULT '["Prompt 1","Prompt 2","Prompt 3"]',
             gateway_api_key_enc TEXT,
             gateway_key_last4 VARCHAR(8),
+            totp_secret_enc TEXT,
+            totp_enabled BOOLEAN NOT NULL DEFAULT FALSE,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
           );
 
           ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
+          ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret_enc TEXT;
+          ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled BOOLEAN NOT NULL DEFAULT FALSE;
 
           CREATE TABLE IF NOT EXISTS user_sessions (
             id UUID PRIMARY KEY,
@@ -139,6 +152,7 @@ function createPostgresRepository({ runtimeConnStr, ddlConnStr, pgPoolMax = 10 }
             attempt_group_id UUID,
             attempt_number INTEGER NOT NULL DEFAULT 1,
             slot_label VARCHAR(24),
+            reference VARCHAR(64),
             phone_number VARCHAR(20) NOT NULL,
             amount INTEGER NOT NULL CHECK (amount > 0),
             status VARCHAR(20) NOT NULL CHECK (status IN ('PENDING','SUCCESS','FAILED','CANCELLED','TIMED_OUT')),
@@ -154,9 +168,12 @@ function createPostgresRepository({ runtimeConnStr, ddlConnStr, pgPoolMax = 10 }
           ALTER TABLE transactions ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES users(id) ON DELETE SET NULL;
           ALTER TABLE transactions ADD COLUMN IF NOT EXISTS attempt_group_id UUID;
           ALTER TABLE transactions ADD COLUMN IF NOT EXISTS attempt_number INTEGER NOT NULL DEFAULT 1;
+          ALTER TABLE transactions ADD COLUMN IF NOT EXISTS reference VARCHAR(64);
 
           CREATE INDEX IF NOT EXISTS idx_tx_user_created
             ON transactions (user_id, created_at DESC);
+          CREATE INDEX IF NOT EXISTS idx_tx_user_status_created
+            ON transactions (user_id, status, created_at DESC);
           CREATE INDEX IF NOT EXISTS idx_tx_status_created
             ON transactions (status, created_at DESC);
           CREATE INDEX IF NOT EXISTS idx_tx_phone
@@ -182,6 +199,21 @@ function createPostgresRepository({ runtimeConnStr, ddlConnStr, pgPoolMax = 10 }
           CREATE INDEX IF NOT EXISTS idx_cb_checkout
             ON callback_logs (checkout_request_id);
 
+          CREATE TABLE IF NOT EXISTS admin_audit_logs (
+            id BIGSERIAL PRIMARY KEY,
+            actor_id UUID REFERENCES users(id) ON DELETE SET NULL,
+            actor_email VARCHAR(160),
+            action VARCHAR(64) NOT NULL,
+            target_user_id UUID,
+            target_email VARCHAR(160),
+            details TEXT,
+            ip_address VARCHAR(64),
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          );
+
+          CREATE INDEX IF NOT EXISTS idx_audit_created
+            ON admin_audit_logs (created_at DESC);
+
           UPDATE transactions
           SET result_desc = COALESCE(NULLIF(mpesa_receipt_number, ''), result_desc),
               mpesa_receipt_number = NULL,
@@ -189,6 +221,18 @@ function createPostgresRepository({ runtimeConnStr, ddlConnStr, pgPoolMax = 10 }
           WHERE mpesa_receipt_number IS NOT NULL
             AND mpesa_receipt_number !~ '^[A-Za-z0-9]{8,20}$';
         `);
+
+        try {
+          await client.query(`
+            CREATE EXTENSION IF NOT EXISTS pg_trgm;
+            CREATE INDEX IF NOT EXISTS idx_tx_phone_trgm
+              ON transactions USING GIN (phone_number gin_trgm_ops);
+            CREATE INDEX IF NOT EXISTS idx_tx_receipt_trgm
+              ON transactions USING GIN (mpesa_receipt_number gin_trgm_ops);
+          `);
+        } catch {
+          // pg_trgm may not be available on restricted Postgres roles
+        }
       } finally {
         await client.end();
       }
@@ -314,12 +358,62 @@ function createPostgresRepository({ runtimeConnStr, ddlConnStr, pgPoolMax = 10 }
       );
     },
 
+    async updateUserTotp(id, { totp_secret_enc, totp_enabled }) {
+      const { rows } = await pool.query(
+        `UPDATE users
+         SET totp_secret_enc = $1,
+             totp_enabled = $2,
+             updated_at = NOW()
+         WHERE id = $3
+         RETURNING *`,
+        [totp_secret_enc ?? null, Boolean(totp_enabled), id]
+      );
+      return rows[0] || null;
+    },
+
     async createSession({ id, user_id, token_hash, user_agent = null, ip_address = null, expires_at }) {
       await pool.query(
         `INSERT INTO user_sessions (id, user_id, token_hash, user_agent, ip_address, expires_at)
          VALUES ($1, $2, $3, $4, $5, $6::timestamptz)`,
         [id, user_id, token_hash, user_agent || null, ip_address || null, expires_at]
       );
+    },
+
+    async listUserSessions(userId) {
+      if (!UUID_REGEX.test(String(userId || ""))) return [];
+      const { rows } = await pool.query(
+        `SELECT id, user_agent, ip_address, expires_at, created_at
+         FROM user_sessions
+         WHERE user_id = $1 AND expires_at > NOW()
+         ORDER BY created_at DESC`,
+        [userId]
+      );
+      return rows.map((r) => ({
+        id: r.id,
+        user_agent: r.user_agent || "",
+        ip_address: r.ip_address || "",
+        expires_at: r.expires_at instanceof Date ? r.expires_at.toISOString() : r.expires_at,
+        created_at: r.created_at instanceof Date ? r.created_at.toISOString() : r.created_at
+      }));
+    },
+
+    async deleteUserSessionById(userId, sessionId) {
+      if (!UUID_REGEX.test(String(userId || "")) || !UUID_REGEX.test(String(sessionId || ""))) {
+        return false;
+      }
+      const res = await pool.query(
+        `DELETE FROM user_sessions WHERE id = $1 AND user_id = $2`,
+        [sessionId, userId]
+      );
+      return Number(res.rowCount || 0) > 0;
+    },
+
+    async deleteExpiredSessions(nowIso) {
+      const res = await pool.query(
+        `DELETE FROM user_sessions WHERE expires_at <= $1::timestamptz`,
+        [nowIso || new Date().toISOString()]
+      );
+      return Number(res.rowCount || 0);
     },
 
     async findSessionWithUser(tokenHash) {
@@ -484,10 +578,10 @@ function createPostgresRepository({ runtimeConnStr, ddlConnStr, pgPoolMax = 10 }
       const attemptNumber = Number(tx.attempt_number || 1);
       const { rows } = await pool.query(
         `INSERT INTO transactions (
-          id, user_id, idempotency_key, attempt_group_id, attempt_number, slot_label, phone_number, amount, status,
+          id, user_id, idempotency_key, attempt_group_id, attempt_number, slot_label, reference, phone_number, amount, status,
           merchant_request_id, checkout_request_id, mpesa_receipt_number,
           result_code, result_desc, created_at, updated_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
         RETURNING *`,
         [
           tx.id,
@@ -496,6 +590,7 @@ function createPostgresRepository({ runtimeConnStr, ddlConnStr, pgPoolMax = 10 }
           attemptGroupId,
           attemptNumber,
           tx.slot_label || null,
+          tx.reference || null,
           tx.phone_number,
           tx.amount,
           tx.status,
@@ -763,39 +858,54 @@ function createPostgresRepository({ runtimeConnStr, ddlConnStr, pgPoolMax = 10 }
       }
     },
 
-    async listTransactions({ userId = null, status = "ALL", q = "", page = 1, pageSize = 10 } = {}) {
+    async listTransactions({
+      userId = null,
+      status = "ALL",
+      q = "",
+      from = "",
+      to = "",
+      page = 1,
+      pageSize = 10
+    } = {}) {
       const safePageSize = Math.min(Math.max(Number(pageSize) || 10, 1), 50);
-      const { whereSql, params } = buildPgFilterWhere(status, q, userId);
+      const { whereSql, params } = buildPgFilterWhere(status, q, userId, { from, to });
+      const requestedPage = Math.max(Number(page) || 1, 1);
+      const initialOffset = (requestedPage - 1) * safePageSize;
 
-      const countRes = await pool.query(
-        `SELECT COUNT(*) AS total FROM transactions ${whereSql}`,
-        params
-      );
-      const total = Number(countRes.rows[0]?.total || 0);
-      const totalPages = Math.max(1, Math.ceil(total / safePageSize));
-      const safePage = Math.min(Math.max(Number(page) || 1, 1), totalPages);
-      const offset = (safePage - 1) * safePageSize;
-
+      const summaryWhereObj = buildPgFilterWhere("ALL", "", userId, { from, to });
       const limitIdx = params.length + 1;
       const offsetIdx = params.length + 2;
 
-      const itemsRes = await pool.query(
-        `SELECT * FROM transactions ${whereSql} ORDER BY created_at DESC LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
-        [...params, safePageSize, offset]
-      );
+      const [countRes, initialItemsRes, summaryRes] = await Promise.all([
+        pool.query(`SELECT COUNT(*) AS total FROM transactions ${whereSql}`, params),
+        pool.query(
+          `SELECT * FROM transactions ${whereSql} ORDER BY created_at DESC LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+          [...params, safePageSize, initialOffset]
+        ),
+        pool.query(
+          `SELECT
+            COUNT(*) AS total_count,
+            COALESCE(SUM(CASE WHEN status = 'SUCCESS' THEN 1 ELSE 0 END), 0) AS success_count,
+            COALESCE(SUM(CASE WHEN status = 'PENDING' THEN 1 ELSE 0 END), 0) AS pending_count,
+            COALESCE(SUM(CASE WHEN status IN ('FAILED', 'CANCELLED', 'TIMED_OUT') THEN 1 ELSE 0 END), 0) AS failed_count,
+            COALESCE(SUM(CASE WHEN status = 'SUCCESS' THEN amount ELSE 0 END), 0) AS total_collected
+           FROM transactions ${summaryWhereObj.whereSql}`,
+          summaryWhereObj.params
+        )
+      ]);
 
-      const summaryWhere = userId ? `WHERE user_id = $1` : "";
-      const summaryParams = userId ? [userId] : [];
-      const summaryRes = await pool.query(
-        `SELECT
-          COUNT(*) AS total_count,
-          COALESCE(SUM(CASE WHEN status = 'SUCCESS' THEN 1 ELSE 0 END), 0) AS success_count,
-          COALESCE(SUM(CASE WHEN status = 'PENDING' THEN 1 ELSE 0 END), 0) AS pending_count,
-          COALESCE(SUM(CASE WHEN status IN ('FAILED', 'CANCELLED', 'TIMED_OUT') THEN 1 ELSE 0 END), 0) AS failed_count,
-          COALESCE(SUM(CASE WHEN status = 'SUCCESS' THEN amount ELSE 0 END), 0) AS total_collected
-         FROM transactions ${summaryWhere}`,
-        summaryParams
-      );
+      const total = Number(countRes.rows[0]?.total || 0);
+      const totalPages = Math.max(1, Math.ceil(total / safePageSize));
+      const safePage = Math.min(requestedPage, totalPages);
+
+      let itemsRes = initialItemsRes;
+      if (safePage !== requestedPage) {
+        const clampedOffset = (safePage - 1) * safePageSize;
+        itemsRes = await pool.query(
+          `SELECT * FROM transactions ${whereSql} ORDER BY created_at DESC LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+          [...params, safePageSize, clampedOffset]
+        );
+      }
 
       const s = summaryRes.rows[0] || {};
       return {
@@ -814,8 +924,8 @@ function createPostgresRepository({ runtimeConnStr, ddlConnStr, pgPoolMax = 10 }
       };
     },
 
-    async listAllForExport({ userId = null, status = "ALL", q = "" } = {}) {
-      const { whereSql, params } = buildPgFilterWhere(status, q, userId);
+    async listAllForExport({ userId = null, status = "ALL", q = "", from = "", to = "" } = {}) {
+      const { whereSql, params } = buildPgFilterWhere(status, q, userId, { from, to });
       const { rows } = await pool.query(
         `SELECT * FROM transactions ${whereSql} ORDER BY created_at DESC LIMIT 5000`,
         params
@@ -862,7 +972,15 @@ function createPostgresRepository({ runtimeConnStr, ddlConnStr, pgPoolMax = 10 }
       return rows;
     },
 
-    async listAdminTransactions({ userId = "ALL", status = "ALL", q = "", page = 1, pageSize = 15 } = {}) {
+    async listAdminTransactions({
+      userId = "ALL",
+      status = "ALL",
+      q = "",
+      from = "",
+      to = "",
+      page = 1,
+      pageSize = 15
+    } = {}) {
       const safePageSize = Math.min(Math.max(Number(pageSize) || 15, 1), 50);
       const clauses = [];
       const params = [];
@@ -870,6 +988,14 @@ function createPostgresRepository({ runtimeConnStr, ddlConnStr, pgPoolMax = 10 }
       if (userId && userId !== "ALL" && UUID_REGEX.test(String(userId))) {
         params.push(userId);
         clauses.push(`t.user_id = $${params.length}`);
+      }
+      if (from) {
+        params.push(from);
+        clauses.push(`t.created_at >= $${params.length}::timestamptz`);
+      }
+      if (to) {
+        params.push(to);
+        clauses.push(`t.created_at <= $${params.length}::timestamptz`);
       }
       const normalizedStatus = String(status || "ALL").toUpperCase();
       if (VALID_FILTER_STATUSES.has(normalizedStatus) && normalizedStatus !== "ALL") {
@@ -881,41 +1007,62 @@ function createPostgresRepository({ runtimeConnStr, ddlConnStr, pgPoolMax = 10 }
         params.push(`%${search}%`);
         const idx = params.length;
         clauses.push(
-          `(t.phone_number ILIKE $${idx} OR COALESCE(t.mpesa_receipt_number, '') ILIKE $${idx} OR COALESCE(t.slot_label, '') ILIKE $${idx} OR COALESCE(u.full_name, '') ILIKE $${idx} OR COALESCE(u.email, '') ILIKE $${idx})`
+          `(t.phone_number ILIKE $${idx} OR COALESCE(t.mpesa_receipt_number, '') ILIKE $${idx} OR COALESCE(t.slot_label, '') ILIKE $${idx} OR COALESCE(t.reference, '') ILIKE $${idx} OR COALESCE(u.full_name, '') ILIKE $${idx} OR COALESCE(u.email, '') ILIKE $${idx})`
         );
       }
 
       const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
-      const countRes = await pool.query(
-        `SELECT COUNT(*) AS total FROM transactions t LEFT JOIN users u ON u.id = t.user_id ${whereSql}`,
-        params
-      );
-      const total = Number(countRes.rows[0]?.total || 0);
-      const totalPages = Math.max(1, Math.ceil(total / safePageSize));
-      const safePage = Math.min(Math.max(Number(page) || 1, 1), totalPages);
-      const offset = (safePage - 1) * safePageSize;
+      const requestedPage = Math.max(Number(page) || 1, 1);
+      const initialOffset = (requestedPage - 1) * safePageSize;
 
+      const summaryWhereObj = buildPgFilterWhere("ALL", "", null, { from, to });
       const limitIdx = params.length + 1;
       const offsetIdx = params.length + 2;
-      const itemsRes = await pool.query(
-        `SELECT t.*, u.full_name AS user_name, u.email AS user_email
-         FROM transactions t
-         LEFT JOIN users u ON u.id = t.user_id
-         ${whereSql}
-         ORDER BY t.created_at DESC
-         LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
-        [...params, safePageSize, offset]
-      );
 
-      const summaryRes = await pool.query(`
-        SELECT
-          COUNT(*) AS total_count,
-          COALESCE(SUM(CASE WHEN status = 'SUCCESS' THEN 1 ELSE 0 END), 0) AS success_count,
-          COALESCE(SUM(CASE WHEN status = 'PENDING' THEN 1 ELSE 0 END), 0) AS pending_count,
-          COALESCE(SUM(CASE WHEN status IN ('FAILED', 'CANCELLED', 'TIMED_OUT') THEN 1 ELSE 0 END), 0) AS failed_count,
-          COALESCE(SUM(CASE WHEN status = 'SUCCESS' THEN amount ELSE 0 END), 0) AS total_collected
-        FROM transactions
-      `);
+      const [countRes, initialItemsRes, summaryRes] = await Promise.all([
+        pool.query(
+          `SELECT COUNT(*) AS total FROM transactions t LEFT JOIN users u ON u.id = t.user_id ${whereSql}`,
+          params
+        ),
+        pool.query(
+          `SELECT t.*, u.full_name AS user_name, u.email AS user_email
+           FROM transactions t
+           LEFT JOIN users u ON u.id = t.user_id
+           ${whereSql}
+           ORDER BY t.created_at DESC
+           LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+          [...params, safePageSize, initialOffset]
+        ),
+        pool.query(
+          `SELECT
+            COUNT(*) AS total_count,
+            COALESCE(SUM(CASE WHEN status = 'SUCCESS' THEN 1 ELSE 0 END), 0) AS success_count,
+            COALESCE(SUM(CASE WHEN status = 'PENDING' THEN 1 ELSE 0 END), 0) AS pending_count,
+            COALESCE(SUM(CASE WHEN status IN ('FAILED', 'CANCELLED', 'TIMED_OUT') THEN 1 ELSE 0 END), 0) AS failed_count,
+            COALESCE(SUM(CASE WHEN status = 'SUCCESS' THEN amount ELSE 0 END), 0) AS total_collected
+           FROM transactions ${summaryWhereObj.whereSql}`,
+          summaryWhereObj.params
+        )
+      ]);
+
+      const total = Number(countRes.rows[0]?.total || 0);
+      const totalPages = Math.max(1, Math.ceil(total / safePageSize));
+      const safePage = Math.min(requestedPage, totalPages);
+
+      let itemsRes = initialItemsRes;
+      if (safePage !== requestedPage) {
+        const clampedOffset = (safePage - 1) * safePageSize;
+        itemsRes = await pool.query(
+          `SELECT t.*, u.full_name AS user_name, u.email AS user_email
+           FROM transactions t
+           LEFT JOIN users u ON u.id = t.user_id
+           ${whereSql}
+           ORDER BY t.created_at DESC
+           LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+          [...params, safePageSize, clampedOffset]
+        );
+      }
+
       const s = summaryRes.rows[0] || {};
       return {
         items: itemsRes.rows.map(normalizeTxRow),
@@ -933,12 +1080,20 @@ function createPostgresRepository({ runtimeConnStr, ddlConnStr, pgPoolMax = 10 }
       };
     },
 
-    async listAdminTransactionsForExport({ userId = "ALL", status = "ALL", q = "" } = {}) {
+    async listAdminTransactionsForExport({ userId = "ALL", status = "ALL", q = "", from = "", to = "" } = {}) {
       const clauses = [];
       const params = [];
       if (userId && userId !== "ALL" && UUID_REGEX.test(String(userId))) {
         params.push(userId);
         clauses.push(`t.user_id = $${params.length}`);
+      }
+      if (from) {
+        params.push(from);
+        clauses.push(`t.created_at >= $${params.length}::timestamptz`);
+      }
+      if (to) {
+        params.push(to);
+        clauses.push(`t.created_at <= $${params.length}::timestamptz`);
       }
       const normalizedStatus = String(status || "ALL").toUpperCase();
       if (VALID_FILTER_STATUSES.has(normalizedStatus) && normalizedStatus !== "ALL") {
@@ -950,7 +1105,7 @@ function createPostgresRepository({ runtimeConnStr, ddlConnStr, pgPoolMax = 10 }
         params.push(`%${search}%`);
         const idx = params.length;
         clauses.push(
-          `(t.phone_number ILIKE $${idx} OR COALESCE(t.mpesa_receipt_number, '') ILIKE $${idx} OR COALESCE(t.slot_label, '') ILIKE $${idx} OR COALESCE(u.full_name, '') ILIKE $${idx} OR COALESCE(u.email, '') ILIKE $${idx})`
+          `(t.phone_number ILIKE $${idx} OR COALESCE(t.mpesa_receipt_number, '') ILIKE $${idx} OR COALESCE(t.slot_label, '') ILIKE $${idx} OR COALESCE(t.reference, '') ILIKE $${idx} OR COALESCE(u.full_name, '') ILIKE $${idx} OR COALESCE(u.email, '') ILIKE $${idx})`
         );
       }
       const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
@@ -983,6 +1138,101 @@ function createPostgresRepository({ runtimeConnStr, ddlConnStr, pgPoolMax = 10 }
       }));
     },
 
+    async getShiftSummary({ from = "", to = "" } = {}) {
+      const clauses = [];
+      const params = [];
+      if (from) {
+        params.push(from);
+        clauses.push(`t.created_at >= $${params.length}::timestamptz`);
+      }
+      if (to) {
+        params.push(to);
+        clauses.push(`t.created_at <= $${params.length}::timestamptz`);
+      }
+      const joinFilter = clauses.length > 0 ? `AND ${clauses.join(" AND ")}` : "";
+      const { rows } = await pool.query(
+        `SELECT
+          u.id AS user_id,
+          u.full_name,
+          u.email,
+          u.business_name,
+          COUNT(t.id) AS tx_count,
+          COALESCE(SUM(CASE WHEN t.status = 'SUCCESS' THEN 1 ELSE 0 END), 0) AS success_count,
+          COALESCE(SUM(CASE WHEN t.status = 'PENDING' THEN 1 ELSE 0 END), 0) AS pending_count,
+          COALESCE(SUM(CASE WHEN t.status IN ('FAILED', 'CANCELLED', 'TIMED_OUT') THEN 1 ELSE 0 END), 0) AS failed_count,
+          COALESCE(SUM(CASE WHEN t.status = 'SUCCESS' THEN t.amount ELSE 0 END), 0) AS total_collected
+         FROM users u
+         LEFT JOIN transactions t ON t.user_id = u.id ${joinFilter}
+         GROUP BY u.id
+         ORDER BY total_collected DESC, u.created_at ASC`,
+        params
+      );
+      const operators = rows.map((r) => ({
+        user_id: r.user_id,
+        full_name: r.full_name,
+        email: r.email,
+        business_name: r.business_name || "",
+        tx_count: Number(r.tx_count || 0),
+        success_count: Number(r.success_count || 0),
+        pending_count: Number(r.pending_count || 0),
+        failed_count: Number(r.failed_count || 0),
+        total_collected: Number(r.total_collected || 0)
+      }));
+      const totals = operators.reduce(
+        (acc, op) => {
+          acc.tx_count += op.tx_count;
+          acc.success_count += op.success_count;
+          acc.pending_count += op.pending_count;
+          acc.failed_count += op.failed_count;
+          acc.total_collected += op.total_collected;
+          return acc;
+        },
+        { tx_count: 0, success_count: 0, pending_count: 0, failed_count: 0, total_collected: 0 }
+      );
+      return { operators, totals };
+    },
+
+    async recordAuditLog({
+      actorId = null,
+      actorEmail = null,
+      action,
+      targetUserId = null,
+      targetEmail = null,
+      details = null,
+      ipAddress = null
+    }) {
+      await pool.query(
+        `INSERT INTO admin_audit_logs (
+          actor_id, actor_email, action, target_user_id, target_email, details, ip_address
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [
+          actorId && UUID_REGEX.test(String(actorId)) ? actorId : null,
+          actorEmail || null,
+          String(action || "unknown").slice(0, 64),
+          targetUserId && UUID_REGEX.test(String(targetUserId)) ? targetUserId : null,
+          targetEmail || null,
+          details ? String(details).slice(0, 1000) : null,
+          ipAddress ? String(ipAddress).slice(0, 64) : null
+        ]
+      );
+    },
+
+    async listAdminAuditLogs(limit = 50) {
+      const safeLimit = Math.min(Math.max(Number(limit) || 50, 1), 100);
+      const { rows } = await pool.query(
+        `SELECT id, actor_id, actor_email, action, target_user_id, target_email, details, ip_address, created_at
+         FROM admin_audit_logs
+         ORDER BY id DESC
+         LIMIT $1`,
+        [safeLimit]
+      );
+      return rows.map((r) => ({
+        ...r,
+        id: Number(r.id),
+        created_at: r.created_at instanceof Date ? r.created_at.toISOString() : r.created_at
+      }));
+    },
+
     async close() {
       await pool.end();
     }
@@ -1012,6 +1262,8 @@ function createSqliteRepository(dbPath = "./data/payments.db") {
       prompt_labels_json TEXT NOT NULL DEFAULT '["Prompt 1","Prompt 2","Prompt 3"]',
       gateway_api_key_enc TEXT,
       gateway_key_last4 TEXT,
+      totp_secret_enc TEXT,
+      totp_enabled INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -1038,6 +1290,7 @@ function createSqliteRepository(dbPath = "./data/payments.db") {
       attempt_group_id TEXT,
       attempt_number INTEGER NOT NULL DEFAULT 1,
       slot_label TEXT,
+      reference TEXT,
       phone_number TEXT NOT NULL,
       amount INTEGER NOT NULL CHECK (amount > 0),
       status TEXT NOT NULL CHECK (status IN ('PENDING','SUCCESS','FAILED','CANCELLED','TIMED_OUT')),
@@ -1071,6 +1324,21 @@ function createSqliteRepository(dbPath = "./data/payments.db") {
     CREATE INDEX IF NOT EXISTS idx_cb_checkout
       ON callback_logs (checkout_request_id);
 
+    CREATE TABLE IF NOT EXISTS admin_audit_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      actor_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+      actor_email TEXT,
+      action TEXT NOT NULL,
+      target_user_id TEXT,
+      target_email TEXT,
+      details TEXT,
+      ip_address TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_audit_created
+      ON admin_audit_logs (created_at DESC);
+
     UPDATE transactions
     SET result_desc = COALESCE(NULLIF(mpesa_receipt_number, ''), result_desc),
         mpesa_receipt_number = NULL
@@ -1083,6 +1351,12 @@ function createSqliteRepository(dbPath = "./data/payments.db") {
   );
   if (!sqliteUserCols.has("is_active")) {
     db.exec(`ALTER TABLE users ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1;`);
+  }
+  if (!sqliteUserCols.has("totp_secret_enc")) {
+    db.exec(`ALTER TABLE users ADD COLUMN totp_secret_enc TEXT;`);
+  }
+  if (!sqliteUserCols.has("totp_enabled")) {
+    db.exec(`ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0;`);
   }
 
   const sqliteCols = new Set(
@@ -1097,9 +1371,14 @@ function createSqliteRepository(dbPath = "./data/payments.db") {
   if (!sqliteCols.has("attempt_number")) {
     db.exec(`ALTER TABLE transactions ADD COLUMN attempt_number INTEGER NOT NULL DEFAULT 1;`);
   }
+  if (!sqliteCols.has("reference")) {
+    db.exec(`ALTER TABLE transactions ADD COLUMN reference TEXT;`);
+  }
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_tx_user_created
       ON transactions (user_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_tx_user_status_created
+      ON transactions (user_id, status, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_tx_phone_pending
       ON transactions (phone_number, status, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_tx_attempt_group
@@ -1127,10 +1406,21 @@ function createSqliteRepository(dbPath = "./data/payments.db") {
       WHERE id = ?
     `),
     updateUserPassword: db.prepare(`UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?`),
+    updateUserTotp: db.prepare(`
+      UPDATE users SET totp_secret_enc = ?, totp_enabled = ?, updated_at = ? WHERE id = ?
+    `),
     insertSession: db.prepare(`
       INSERT INTO user_sessions (id, user_id, token_hash, user_agent, ip_address, expires_at, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?)
     `),
+    listUserSessions: db.prepare(`
+      SELECT id, user_agent, ip_address, expires_at, created_at
+      FROM user_sessions
+      WHERE user_id = ? AND expires_at > ?
+      ORDER BY created_at DESC
+    `),
+    deleteUserSessionById: db.prepare(`DELETE FROM user_sessions WHERE id = ? AND user_id = ?`),
+    deleteExpiredSessions: db.prepare(`DELETE FROM user_sessions WHERE expires_at <= ?`),
     findSessionWithUser: db.prepare(`
       SELECT u.*, s.id AS session_id, s.expires_at AS session_expires_at
       FROM user_sessions s
@@ -1164,10 +1454,10 @@ function createSqliteRepository(dbPath = "./data/payments.db") {
     findByCheckoutId: db.prepare(`SELECT * FROM transactions WHERE checkout_request_id = ?`),
     insertTx: db.prepare(`
       INSERT INTO transactions (
-        id, user_id, idempotency_key, attempt_group_id, attempt_number, slot_label, phone_number, amount, status,
+        id, user_id, idempotency_key, attempt_group_id, attempt_number, slot_label, reference, phone_number, amount, status,
         merchant_request_id, checkout_request_id, mpesa_receipt_number,
         result_code, result_desc, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `),
     findActivePendingByPhone: db.prepare(`
       SELECT * FROM transactions
@@ -1245,6 +1535,17 @@ function createSqliteRepository(dbPath = "./data/payments.db") {
       FROM callback_logs
       WHERE transaction_id = ?
       ORDER BY id ASC
+    `),
+    insertAuditLog: db.prepare(`
+      INSERT INTO admin_audit_logs (
+        actor_id, actor_email, action, target_user_id, target_email, details, ip_address, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `),
+    listAuditLogs: db.prepare(`
+      SELECT id, actor_id, actor_email, action, target_user_id, target_email, details, ip_address, created_at
+      FROM admin_audit_logs
+      ORDER BY id DESC
+      LIMIT ?
     `)
   };
 
@@ -1264,13 +1565,21 @@ function createSqliteRepository(dbPath = "./data/payments.db") {
     }
   }
 
-  function buildFilterWhere(status, q, userId = null) {
+  function buildFilterWhere(status, q, userId = null, { from = "", to = "" } = {}) {
     const clauses = [];
     const params = [];
 
     if (userId) {
       clauses.push("user_id = ?");
       params.push(userId);
+    }
+    if (from) {
+      clauses.push("created_at >= ?");
+      params.push(from);
+    }
+    if (to) {
+      clauses.push("created_at <= ?");
+      params.push(to);
     }
 
     const normalizedStatus = String(status || "ALL").toUpperCase();
@@ -1283,9 +1592,9 @@ function createSqliteRepository(dbPath = "./data/payments.db") {
     if (search) {
       const like = `%${search}%`;
       clauses.push(
-        "(phone_number LIKE ? OR COALESCE(mpesa_receipt_number, '') LIKE ? OR COALESCE(slot_label, '') LIKE ?)"
+        "(phone_number LIKE ? OR COALESCE(mpesa_receipt_number, '') LIKE ? OR COALESCE(slot_label, '') LIKE ? OR COALESCE(reference, '') LIKE ?)"
       );
-      params.push(like, like, like);
+      params.push(like, like, like, like);
     }
 
     const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
@@ -1389,6 +1698,12 @@ function createSqliteRepository(dbPath = "./data/payments.db") {
       stmts.updateUserPassword.run(passwordHash, now, id);
     },
 
+    async updateUserTotp(id, { totp_secret_enc, totp_enabled }) {
+      const now = new Date().toISOString();
+      stmts.updateUserTotp.run(totp_secret_enc ?? null, totp_enabled ? 1 : 0, now, id);
+      return stmts.findUserById.get(id) || null;
+    },
+
     async createSession({ id, user_id, token_hash, user_agent = null, ip_address = null, expires_at }) {
       const now = new Date().toISOString();
       stmts.insertSession.run(
@@ -1400,6 +1715,29 @@ function createSqliteRepository(dbPath = "./data/payments.db") {
         expires_at,
         now
       );
+    },
+
+    async listUserSessions(userId) {
+      if (!userId) return [];
+      const now = new Date().toISOString();
+      return stmts.listUserSessions.all(userId, now).map((r) => ({
+        id: r.id,
+        user_agent: r.user_agent || "",
+        ip_address: r.ip_address || "",
+        expires_at: r.expires_at,
+        created_at: r.created_at
+      }));
+    },
+
+    async deleteUserSessionById(userId, sessionId) {
+      if (!userId || !sessionId) return false;
+      const info = stmts.deleteUserSessionById.run(sessionId, userId);
+      return Number(info?.changes || 0) > 0;
+    },
+
+    async deleteExpiredSessions(nowIso) {
+      const info = stmts.deleteExpiredSessions.run(nowIso || new Date().toISOString());
+      return Number(info?.changes || 0);
     },
 
     async findSessionWithUser(tokenHash) {
@@ -1527,6 +1865,7 @@ function createSqliteRepository(dbPath = "./data/payments.db") {
         attemptGroupId,
         attemptNumber,
         tx.slot_label || null,
+        tx.reference || null,
         tx.phone_number,
         tx.amount,
         tx.status,
@@ -1697,9 +2036,17 @@ function createSqliteRepository(dbPath = "./data/payments.db") {
       });
     },
 
-    async listTransactions({ userId = null, status = "ALL", q = "", page = 1, pageSize = 10 } = {}) {
+    async listTransactions({
+      userId = null,
+      status = "ALL",
+      q = "",
+      from = "",
+      to = "",
+      page = 1,
+      pageSize = 10
+    } = {}) {
       const safePageSize = Math.min(Math.max(Number(pageSize) || 10, 1), 50);
-      const { whereSql, params } = buildFilterWhere(status, q, userId);
+      const { whereSql, params } = buildFilterWhere(status, q, userId, { from, to });
 
       const countRow = db
         .prepare(`SELECT COUNT(*) AS total FROM transactions ${whereSql}`)
@@ -1716,7 +2063,18 @@ function createSqliteRepository(dbPath = "./data/payments.db") {
         .all(...params, safePageSize, offset)
         .map(normalizeTxRow);
 
-      const summary = userId ? stmts.userStats.get(userId) : stmts.summaryAll.get();
+      const sumWhere = buildFilterWhere("ALL", "", userId, { from, to });
+      const summary = db
+        .prepare(
+          `SELECT
+            COUNT(*) AS total_count,
+            COALESCE(SUM(CASE WHEN status = 'SUCCESS' THEN 1 ELSE 0 END), 0) AS success_count,
+            COALESCE(SUM(CASE WHEN status = 'PENDING' THEN 1 ELSE 0 END), 0) AS pending_count,
+            COALESCE(SUM(CASE WHEN status IN ('FAILED', 'CANCELLED', 'TIMED_OUT') THEN 1 ELSE 0 END), 0) AS failed_count,
+            COALESCE(SUM(CASE WHEN status = 'SUCCESS' THEN amount ELSE 0 END), 0) AS total_collected
+           FROM transactions ${sumWhere.whereSql}`
+        )
+        .get(...sumWhere.params);
 
       return {
         items,
@@ -1728,8 +2086,8 @@ function createSqliteRepository(dbPath = "./data/payments.db") {
       };
     },
 
-    async listAllForExport({ userId = null, status = "ALL", q = "" } = {}) {
-      const { whereSql, params } = buildFilterWhere(status, q, userId);
+    async listAllForExport({ userId = null, status = "ALL", q = "", from = "", to = "" } = {}) {
+      const { whereSql, params } = buildFilterWhere(status, q, userId, { from, to });
       return db
         .prepare(
           `SELECT * FROM transactions ${whereSql} ORDER BY created_at DESC, rowid DESC LIMIT 5000`
@@ -1750,13 +2108,29 @@ function createSqliteRepository(dbPath = "./data/payments.db") {
       return stmts.listCallbackLogsByTx.all(transactionId);
     },
 
-    async listAdminTransactions({ userId = "ALL", status = "ALL", q = "", page = 1, pageSize = 15 } = {}) {
+    async listAdminTransactions({
+      userId = "ALL",
+      status = "ALL",
+      q = "",
+      from = "",
+      to = "",
+      page = 1,
+      pageSize = 15
+    } = {}) {
       const safePageSize = Math.min(Math.max(Number(pageSize) || 15, 1), 50);
       const clauses = [];
       const params = [];
       if (userId && userId !== "ALL") {
         clauses.push("t.user_id = ?");
         params.push(userId);
+      }
+      if (from) {
+        clauses.push("t.created_at >= ?");
+        params.push(from);
+      }
+      if (to) {
+        clauses.push("t.created_at <= ?");
+        params.push(to);
       }
       const normalizedStatus = String(status || "ALL").toUpperCase();
       if (VALID_FILTER_STATUSES.has(normalizedStatus) && normalizedStatus !== "ALL") {
@@ -1767,9 +2141,9 @@ function createSqliteRepository(dbPath = "./data/payments.db") {
       if (search) {
         const like = `%${search}%`;
         clauses.push(
-          "(t.phone_number LIKE ? OR COALESCE(t.mpesa_receipt_number, '') LIKE ? OR COALESCE(t.slot_label, '') LIKE ? OR COALESCE(u.full_name, '') LIKE ? OR COALESCE(u.email, '') LIKE ?)"
+          "(t.phone_number LIKE ? OR COALESCE(t.mpesa_receipt_number, '') LIKE ? OR COALESCE(t.slot_label, '') LIKE ? OR COALESCE(t.reference, '') LIKE ? OR COALESCE(u.full_name, '') LIKE ? OR COALESCE(u.email, '') LIKE ?)"
         );
-        params.push(like, like, like, like, like);
+        params.push(like, like, like, like, like, like);
       }
       const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
       const countRow = db
@@ -1792,7 +2166,19 @@ function createSqliteRepository(dbPath = "./data/payments.db") {
         .all(...params, safePageSize, offset)
         .map(normalizeTxRow);
 
-      const summary = stmts.summaryAll.get();
+      const sumWhere = buildFilterWhere("ALL", "", null, { from, to });
+      const summary = db
+        .prepare(
+          `SELECT
+            COUNT(*) AS total_count,
+            COALESCE(SUM(CASE WHEN status = 'SUCCESS' THEN 1 ELSE 0 END), 0) AS success_count,
+            COALESCE(SUM(CASE WHEN status = 'PENDING' THEN 1 ELSE 0 END), 0) AS pending_count,
+            COALESCE(SUM(CASE WHEN status IN ('FAILED', 'CANCELLED', 'TIMED_OUT') THEN 1 ELSE 0 END), 0) AS failed_count,
+            COALESCE(SUM(CASE WHEN status = 'SUCCESS' THEN amount ELSE 0 END), 0) AS total_collected
+           FROM transactions ${sumWhere.whereSql}`
+        )
+        .get(...sumWhere.params);
+
       return {
         items,
         total,
@@ -1803,12 +2189,20 @@ function createSqliteRepository(dbPath = "./data/payments.db") {
       };
     },
 
-    async listAdminTransactionsForExport({ userId = "ALL", status = "ALL", q = "" } = {}) {
+    async listAdminTransactionsForExport({ userId = "ALL", status = "ALL", q = "", from = "", to = "" } = {}) {
       const clauses = [];
       const params = [];
       if (userId && userId !== "ALL") {
         clauses.push("t.user_id = ?");
         params.push(userId);
+      }
+      if (from) {
+        clauses.push("t.created_at >= ?");
+        params.push(from);
+      }
+      if (to) {
+        clauses.push("t.created_at <= ?");
+        params.push(to);
       }
       const normalizedStatus = String(status || "ALL").toUpperCase();
       if (VALID_FILTER_STATUSES.has(normalizedStatus) && normalizedStatus !== "ALL") {
@@ -1819,9 +2213,9 @@ function createSqliteRepository(dbPath = "./data/payments.db") {
       if (search) {
         const like = `%${search}%`;
         clauses.push(
-          "(t.phone_number LIKE ? OR COALESCE(t.mpesa_receipt_number, '') LIKE ? OR COALESCE(t.slot_label, '') LIKE ? OR COALESCE(u.full_name, '') LIKE ? OR COALESCE(u.email, '') LIKE ?)"
+          "(t.phone_number LIKE ? OR COALESCE(t.mpesa_receipt_number, '') LIKE ? OR COALESCE(t.slot_label, '') LIKE ? OR COALESCE(t.reference, '') LIKE ? OR COALESCE(u.full_name, '') LIKE ? OR COALESCE(u.email, '') LIKE ?)"
         );
-        params.push(like, like, like, like, like);
+        params.push(like, like, like, like, like, like);
       }
       const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
       return db
@@ -1848,6 +2242,88 @@ function createSqliteRepository(dbPath = "./data/payments.db") {
         )
         .all(safeLimit)
         .map((r) => ({ ...r, id: Number(r.id) }));
+    },
+
+    async getShiftSummary({ from = "", to = "" } = {}) {
+      const clauses = [];
+      const params = [];
+      if (from) {
+        clauses.push("t.created_at >= ?");
+        params.push(from);
+      }
+      if (to) {
+        clauses.push("t.created_at <= ?");
+        params.push(to);
+      }
+      const joinFilter = clauses.length > 0 ? `AND ${clauses.join(" AND ")}` : "";
+      const rows = db
+        .prepare(
+          `SELECT
+            u.id AS user_id,
+            u.full_name,
+            u.email,
+            u.business_name,
+            COUNT(t.id) AS tx_count,
+            COALESCE(SUM(CASE WHEN t.status = 'SUCCESS' THEN 1 ELSE 0 END), 0) AS success_count,
+            COALESCE(SUM(CASE WHEN t.status = 'PENDING' THEN 1 ELSE 0 END), 0) AS pending_count,
+            COALESCE(SUM(CASE WHEN t.status IN ('FAILED', 'CANCELLED', 'TIMED_OUT') THEN 1 ELSE 0 END), 0) AS failed_count,
+            COALESCE(SUM(CASE WHEN t.status = 'SUCCESS' THEN t.amount ELSE 0 END), 0) AS total_collected
+           FROM users u
+           LEFT JOIN transactions t ON t.user_id = u.id ${joinFilter}
+           GROUP BY u.id
+           ORDER BY total_collected DESC, u.created_at ASC`
+        )
+        .all(...params);
+      const operators = rows.map((r) => ({
+        user_id: r.user_id,
+        full_name: r.full_name,
+        email: r.email,
+        business_name: r.business_name || "",
+        tx_count: Number(r.tx_count || 0),
+        success_count: Number(r.success_count || 0),
+        pending_count: Number(r.pending_count || 0),
+        failed_count: Number(r.failed_count || 0),
+        total_collected: Number(r.total_collected || 0)
+      }));
+      const totals = operators.reduce(
+        (acc, op) => {
+          acc.tx_count += op.tx_count;
+          acc.success_count += op.success_count;
+          acc.pending_count += op.pending_count;
+          acc.failed_count += op.failed_count;
+          acc.total_collected += op.total_collected;
+          return acc;
+        },
+        { tx_count: 0, success_count: 0, pending_count: 0, failed_count: 0, total_collected: 0 }
+      );
+      return { operators, totals };
+    },
+
+    async recordAuditLog({
+      actorId = null,
+      actorEmail = null,
+      action,
+      targetUserId = null,
+      targetEmail = null,
+      details = null,
+      ipAddress = null
+    }) {
+      const now = new Date().toISOString();
+      stmts.insertAuditLog.run(
+        actorId || null,
+        actorEmail || null,
+        String(action || "unknown").slice(0, 64),
+        targetUserId || null,
+        targetEmail || null,
+        details ? String(details).slice(0, 1000) : null,
+        ipAddress ? String(ipAddress).slice(0, 64) : null,
+        now
+      );
+    },
+
+    async listAdminAuditLogs(limit = 50) {
+      const safeLimit = Math.min(Math.max(Number(limit) || 50, 1), 100);
+      return stmts.listAuditLogs.all(safeLimit).map((r) => ({ ...r, id: Number(r.id) }));
     },
 
     async close() {

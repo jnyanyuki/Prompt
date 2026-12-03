@@ -5,6 +5,9 @@ import { createRepository } from "../src/db.js";
 import { createGateway } from "../src/daraja.js";
 import { createApp } from "../src/app.js";
 import { bootstrapAdminFromEnv } from "../src/auth.js";
+import { generateTotpCode, generateTotpSecret, verifyTotpCode } from "../src/totp.js";
+import { UpstashRateLimitStore } from "../src/security.js";
+import { reconcileStalePending } from "../src/reconcile.js";
 import {
   escapeCsvCell,
   mapResultCodeToStatus,
@@ -1708,5 +1711,335 @@ describe("Vercel serverless proxy trust and scheduled reconciliation", () => {
     } finally {
       await liveCtx.close();
     }
+  });
+});
+
+describe("Security, SSE streaming, date filtering, receipts, shift summary, and audit log", () => {
+  it("supports TOTP 2FA setup, verify, login challenge, and disable plus active session revocation", async () => {
+    const secret = generateTotpSecret();
+    const fixedNow = 1796290000000;
+    const validCode = generateTotpCode(secret, fixedNow);
+    assert.equal(verifyTotpCode(secret, validCode, { timeMs: fixedNow }), true);
+    assert.equal(verifyTotpCode(secret, "000000", { timeMs: fixedNow }), false);
+
+    const ctx = await startTestServer();
+    try {
+      const reg = await registerTestUser(ctx.baseUrl, {
+        email: "2fa-user@example.com",
+        password: "PasswordTwoFA123",
+        full_name: "TwoFA User"
+      });
+
+      const setupRes = await fetch(`${ctx.baseUrl}/api/profile/2fa/setup`, {
+        method: "POST",
+        headers: { Cookie: reg.cookie }
+      });
+      assert.equal(setupRes.status, 200);
+      const setupData = await setupRes.json();
+      assert.ok(setupData.secret);
+      assert.match(setupData.otpauth_uri, /^otpauth:\/\/totp\//);
+
+      const code = generateTotpCode(setupData.secret);
+      const verifyRes = await fetch(`${ctx.baseUrl}/api/profile/2fa/verify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: reg.cookie },
+        body: JSON.stringify({ code })
+      });
+      assert.equal(verifyRes.status, 200);
+      assert.equal((await verifyRes.json()).user.totp_enabled, true);
+
+      // Login step 1 without code returns requires_totp=true without setting session cookie
+      const loginStep1 = await fetch(`${ctx.baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "2fa-user@example.com", password: "PasswordTwoFA123" })
+      });
+      assert.equal(loginStep1.status, 200);
+      const step1Data = await loginStep1.json();
+      assert.equal(step1Data.requires_totp, true);
+      assert.equal(extractSessionCookie(loginStep1), "");
+
+      // Login step 2 with valid code issues a second active session
+      const loginStep2 = await fetch(`${ctx.baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: "2fa-user@example.com",
+          password: "PasswordTwoFA123",
+          totp_code: generateTotpCode(setupData.secret)
+        })
+      });
+      assert.equal(loginStep2.status, 200);
+      const secondCookie = extractSessionCookie(loginStep2);
+      assert.ok(secondCookie);
+
+      // List active sessions & revoke the non-current session
+      const sessRes = await fetch(`${ctx.baseUrl}/api/profile/sessions`, {
+        headers: { Cookie: secondCookie }
+      });
+      assert.equal(sessRes.status, 200);
+      const sessData = await sessRes.json();
+      assert.equal(sessData.sessions.length, 2);
+      const otherSession = sessData.sessions.find((s) => !s.is_current);
+      assert.ok(otherSession);
+
+      const revokeRes = await fetch(`${ctx.baseUrl}/api/profile/sessions/${otherSession.id}`, {
+        method: "DELETE",
+        headers: { Cookie: secondCookie }
+      });
+      assert.equal(revokeRes.status, 200);
+      assert.equal((await fetch(`${ctx.baseUrl}/api/auth/me`, { headers: { Cookie: reg.cookie } })).status, 401);
+
+      // Disable 2FA
+      const disableRes = await fetch(`${ctx.baseUrl}/api/profile/2fa/disable`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: secondCookie },
+        body: JSON.stringify({
+          current_password: "PasswordTwoFA123",
+          code: generateTotpCode(setupData.secret)
+        })
+      });
+      assert.equal(disableRes.status, 200);
+      assert.equal((await disableRes.json()).user.totp_enabled, false);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it("persists reference, filters by date range, exports reference CSV, and reports shift summary + audit logs", async () => {
+    const ctx = await startTestServer();
+    try {
+      const admin = await registerTestUser(ctx.baseUrl, {
+        email: "shift-admin@example.com",
+        password: "PasswordAdmin123",
+        full_name: "Shift Admin",
+        business_name: "Main Till"
+      });
+      const cashierRes = await fetch(`${ctx.baseUrl}/api/admin/users`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: admin.cookie },
+        body: JSON.stringify({
+          email: "cashier-shift@example.com",
+          password: "PasswordCashier123",
+          full_name: "Cashier Shift",
+          business_name: "Desk 2"
+        })
+      });
+      assert.equal(cashierRes.status, 201);
+      const cashierId = (await cashierRes.json()).user.id;
+
+      // Verify X-Request-Id header is attached
+      assert.ok(cashierRes.headers.get("x-request-id"));
+
+      // Insert one older transaction and one today with reference
+      const todayYmd = new Date().toISOString().slice(0, 10);
+      const oldIso = "2024-01-10T10:00:00.000Z";
+      await ctx.repo.createTransaction({
+        id: "22222222-2222-4222-8222-222222222222",
+        user_id: admin.user.id,
+        slot_label: "Prompt 1",
+        reference: "OLD-001",
+        phone_number: "254712000101",
+        amount: 500,
+        status: "SUCCESS",
+        mpesa_receipt_number: "OLDRECPT1",
+        created_at: oldIso
+      });
+
+      const pushRes = await fetch(`${ctx.baseUrl}/api/payments/stk-push`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: admin.cookie },
+        body: JSON.stringify({
+          phone_number: "0712000202",
+          amount: 750,
+          slot_label: "Prompt 2",
+          reference: "INV-900"
+        })
+      });
+      assert.equal(pushRes.status, 201);
+      const pushData = await pushRes.json();
+      assert.equal(pushData.reference, "INV-900");
+
+      await fetch(`${ctx.baseUrl}/api/payments/${pushData.transaction_id}/simulate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: admin.cookie },
+        body: JSON.stringify({ outcome: "SUCCESS" })
+      });
+
+      // Date-filtered operator query excludes 2024 row
+      const todayRes = await fetch(
+        `${ctx.baseUrl}/api/payments?from=${todayYmd}&to=${todayYmd}&q=INV-900`,
+        { headers: { Cookie: admin.cookie } }
+      );
+      assert.equal(todayRes.status, 200);
+      const todayData = await todayRes.json();
+      assert.equal(todayData.total, 1);
+      assert.equal(todayData.items[0].reference, "INV-900");
+      assert.equal(todayData.summary.total_collected, 750);
+
+      // CSV includes reference column
+      const csvRes = await fetch(`${ctx.baseUrl}/api/payments/export?from=${todayYmd}&to=${todayYmd}`, {
+        headers: { Cookie: admin.cookie }
+      });
+      const csv = await csvRes.text();
+      assert.match(csv, /checkout_request_id,reference/);
+      assert.match(csv, /INV-900/);
+
+      // Shift summary reflects today only
+      const shiftRes = await fetch(
+        `${ctx.baseUrl}/api/admin/shift-summary?from=${todayYmd}&to=${todayYmd}`,
+        { headers: { Cookie: admin.cookie } }
+      );
+      assert.equal(shiftRes.status, 200);
+      const shiftData = await shiftRes.json();
+      assert.equal(shiftData.totals.total_collected, 750);
+      assert.ok(shiftData.operators.some((o) => o.user_id === cashierId && o.tx_count === 0));
+
+      // Audit logs captured create_user + export_csv
+      await fetch(`${ctx.baseUrl}/api/admin/transactions/export`, {
+        headers: { Cookie: admin.cookie }
+      });
+      const auditRes = await fetch(`${ctx.baseUrl}/api/admin/audit-logs`, {
+        headers: { Cookie: admin.cookie }
+      });
+      assert.equal(auditRes.status, 200);
+      const auditData = await auditRes.json();
+      assert.ok(auditData.logs.some((l) => l.action === "create_user" && l.target_email === "cashier-shift@example.com"));
+      assert.ok(auditData.logs.some((l) => l.action === "export_csv"));
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it("streams real-time transaction status via SSE and prunes expired sessions + forwards custom API key on reconcile", async () => {
+    const seenHeaders = [];
+    const fetchMock = async (_url, options = {}) => {
+      seenHeaders.push(options.headers || {});
+      return new Response(
+        JSON.stringify({
+          status: "SUCCESS",
+          phone_number: "254712345678",
+          amount: "350.00",
+          mpesa_receipt_number: "CUSTKEY99"
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    };
+
+    const ctx = await startTestServer({}, fetchMock);
+    try {
+      const user = await registerTestUser(ctx.baseUrl, {
+        email: "sse-user@example.com",
+        password: "PasswordSSE123",
+        full_name: "SSE Operator"
+      });
+
+      // Set custom API key for user
+      await fetch(`${ctx.baseUrl}/api/profile/gateway-key`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Cookie: user.cookie },
+        body: JSON.stringify({ api_key: "rk_custom_operator_secret_key" })
+      });
+
+      const pushRes = await fetch(`${ctx.baseUrl}/api/payments/stk-push`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: user.cookie },
+        body: JSON.stringify({ phone_number: "0712345678", amount: 120, slot_label: "Prompt 1" })
+      });
+      const txId = (await pushRes.json()).transaction_id;
+
+      // Connect SSE stream and simulate completion shortly after
+      const ssePromise = fetch(`${ctx.baseUrl}/api/payments/${txId}/events`, {
+        headers: { Cookie: user.cookie }
+      }).then(async (res) => {
+        assert.equal(res.status, 200);
+        assert.match(res.headers.get("content-type") || "", /text\/event-stream/);
+        return res.text();
+      });
+
+      setTimeout(async () => {
+        await fetch(`${ctx.baseUrl}/api/payments/${txId}/simulate`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Cookie: user.cookie },
+          body: JSON.stringify({ outcome: "SUCCESS" })
+        });
+      }, 60);
+
+      const sseBody = await ssePromise;
+      assert.match(sseBody, /event: status/);
+      assert.match(sseBody, /"status":"SUCCESS"/);
+
+      // Expired session pruning + custom API key forwarding on reconcile
+      await ctx.repo.createSession({
+        id: "33333333-3333-4333-8333-333333333333",
+        user_id: user.user.id,
+        token_hash: "expired-hash-test",
+        expires_at: "2020-01-01T00:00:00.000Z"
+      });
+
+      const staleTxId = "44444444-4444-4444-8444-444444444444";
+      await ctx.repo.createTransaction({
+        id: staleTxId,
+        user_id: user.user.id,
+        slot_label: "Prompt 1",
+        phone_number: "254712345678",
+        amount: 350,
+        status: "PENDING",
+        checkout_request_id: "ws_CO_CUSTOM_RECON",
+        created_at: new Date(Date.now() - 120_000).toISOString()
+      });
+
+      const liveGateway = createGateway(
+        loadConfig({
+          DATABASE_URL: "",
+          PAYMENT_PROVIDER: "printpay",
+          PRINTPAY_API_KEY: "rk_platform_fallback"
+        }),
+        fetchMock
+      );
+
+      const reconSummary = await reconcileStalePending({
+        repo: ctx.repo,
+        gateway: liveGateway,
+        config: ctx.config
+      });
+      assert.equal(reconSummary.prunedSessions, 1);
+      assert.equal(reconSummary.updated, 1);
+      assert.equal(seenHeaders[0]["X-Api-Key"], "rk_custom_operator_secret_key");
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it("supports UpstashRateLimitStore pipeline and falls back cleanly on network errors", async () => {
+    let calls = 0;
+    const okStore = new UpstashRateLimitStore({
+      url: "https://example-upstash.upstash.io",
+      token: "upstash-token",
+      fetchImpl: async () => {
+        calls += 1;
+        return new Response(
+          JSON.stringify([{ result: 3 }, { result: 45_000 }]),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+    });
+    okStore.init({ windowMs: 60_000 });
+    const hit = await okStore.increment("127.0.0.1");
+    assert.equal(calls, 1);
+    assert.equal(hit.totalHits, 3);
+
+    const errStore = new UpstashRateLimitStore({
+      url: "https://example-upstash.upstash.io",
+      token: "upstash-token",
+      fetchImpl: async () => {
+        throw new Error("Network unreachable");
+      }
+    });
+    errStore.init({ windowMs: 60_000 });
+    const fb1 = await errStore.increment("127.0.0.1");
+    const fb2 = await errStore.increment("127.0.0.1");
+    assert.equal(fb1.totalHits, 1);
+    assert.equal(fb2.totalHits, 2);
   });
 });

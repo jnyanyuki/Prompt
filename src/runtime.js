@@ -17,8 +17,10 @@ export function getRuntime() {
       const repo = createRepository(config);
       const gateway = createGateway(config);
 
-      await repo.init();
-      await bootstrapAdminFromEnv({ config, repo });
+      if (!config.skipStartupMigrations) {
+        await repo.init();
+        await bootstrapAdminFromEnv({ config, repo });
+      }
 
       const app = createApp({ config, repo, gateway });
 

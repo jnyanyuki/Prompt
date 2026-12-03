@@ -3,6 +3,7 @@ import express from "express";
 import {
   clearSessionCookie,
   createRequireAuth,
+  decryptSecret,
   encryptSecret,
   generateSessionToken,
   hashPassword,
@@ -15,6 +16,7 @@ import {
 } from "../auth.js";
 import { createAuthRateLimiter } from "../security.js";
 import { normalizePhone } from "../validation.js";
+import { buildOtpauthUri, generateTotpSecret, verifyTotpCode } from "../totp.js";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
@@ -179,6 +181,20 @@ export function createAuthRouter({ config, repo }) {
         return res.status(403).json({ error: "Account is suspended. Contact an administrator." });
       }
 
+      if (user.totp_enabled && user.totp_secret_enc) {
+        const totpCode = typeof req.body?.totp_code === "string" ? req.body.totp_code.trim() : "";
+        if (!totpCode) {
+          return res.status(200).json({ requires_totp: true });
+        }
+        const secret = decryptSecret(config, user.totp_secret_enc);
+        if (!secret || !verifyTotpCode(secret, totpCode)) {
+          return res.status(401).json({
+            error: "Invalid authenticator code.",
+            requires_totp: true
+          });
+        }
+      }
+
       await issueUserSession({ req, res, config, repo, user });
       const stats = await repo.getUserStats(user.id);
       return res.status(200).json({ user: sanitizeUser(user), stats });
@@ -326,6 +342,104 @@ export function createProfileRouter({ config, repo }) {
       await repo.deleteOtherUserSessions(req.user.id, req.sessionId);
 
       return res.status(200).json({ ok: true });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.get("/sessions", async (req, res, next) => {
+    try {
+      const rows = await repo.listUserSessions(req.user.id);
+      const sessions = rows.map((s) => ({
+        ...s,
+        is_current: s.id === req.sessionId
+      }));
+      return res.status(200).json({ sessions });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.delete("/sessions/:id", async (req, res, next) => {
+    try {
+      const deleted = await repo.deleteUserSessionById(req.user.id, req.params.id);
+      if (!deleted) {
+        return res.status(404).json({ error: "Session not found." });
+      }
+      const revokedCurrent = req.params.id === req.sessionId;
+      if (revokedCurrent) {
+        clearSessionCookie(req, res);
+      }
+      return res.status(200).json({ ok: true, revoked_current: revokedCurrent });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.post("/2fa/setup", async (req, res, next) => {
+    try {
+      const secret = generateTotpSecret();
+      const encrypted = encryptSecret(config, secret);
+      await repo.updateUserTotp(req.user.id, {
+        totp_secret_enc: encrypted,
+        totp_enabled: false
+      });
+      const otpauthUri = buildOtpauthUri({
+        issuer: req.user.business_name || "STK Payment Console",
+        accountName: req.user.email,
+        secret
+      });
+      return res.status(200).json({ secret, otpauth_uri: otpauthUri });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.post("/2fa/verify", async (req, res, next) => {
+    try {
+      const code = typeof req.body?.code === "string" ? req.body.code.trim() : "";
+      const user = await repo.findUserById(req.user.id);
+      if (!user || !user.totp_secret_enc) {
+        return res.status(400).json({ error: "Initialize 2FA setup first." });
+      }
+      const secret = decryptSecret(config, user.totp_secret_enc);
+      if (!secret || !verifyTotpCode(secret, code)) {
+        return res.status(400).json({ error: "Invalid 6-digit verification code." });
+      }
+      const updated = await repo.updateUserTotp(req.user.id, {
+        totp_secret_enc: user.totp_secret_enc,
+        totp_enabled: true
+      });
+      return res.status(200).json({ user: sanitizeUser(updated) });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.post("/2fa/disable", async (req, res, next) => {
+    try {
+      const currentPassword =
+        typeof req.body?.current_password === "string" ? req.body.current_password : "";
+      const code = typeof req.body?.code === "string" ? req.body.code.trim() : "";
+      const user = await repo.findUserById(req.user.id);
+      if (!user) {
+        return res.status(404).json({ error: "User not found." });
+      }
+      const pwMatches = await verifyPassword(currentPassword, user.password_hash);
+      if (!pwMatches) {
+        return res.status(400).json({ error: "Current password is incorrect." });
+      }
+      if (user.totp_enabled && user.totp_secret_enc) {
+        const secret = decryptSecret(config, user.totp_secret_enc);
+        if (!secret || !verifyTotpCode(secret, code)) {
+          return res.status(400).json({ error: "Invalid 6-digit authenticator code." });
+        }
+      }
+      const updated = await repo.updateUserTotp(req.user.id, {
+        totp_secret_enc: null,
+        totp_enabled: false
+      });
+      return res.status(200).json({ user: sanitizeUser(updated) });
     } catch (err) {
       return next(err);
     }

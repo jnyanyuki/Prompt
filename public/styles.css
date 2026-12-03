@@ -358,7 +358,7 @@ body {
 
 .status-banner.hidden,
 .hidden {
-  display: none;
+  display: none !important;
 }
 
 .status-info {

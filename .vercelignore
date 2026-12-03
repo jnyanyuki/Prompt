@@ -1,0 +1,6 @@
+data/
+test/
+.env
+.env.local
+.env.*.local
+README.md

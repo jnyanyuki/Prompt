@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>STK Push Payment Console</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+
+<body>
+  <div class="page-shell">
+    <!-- Authentication Gate -->
+    <section id="authView" class="auth-shell hidden" aria-labelledby="authHeading">
+      <div class="card auth-card">
+        <div class="auth-brand">
+          <div>
+            <h1 id="authHeading">STK Push Payment Console</h1>
+            <p class="subtitle">Sign in or create an operator profile to send payment prompts and track your records.
+            </p>
+          </div>
+          <span id="authEnvBadge" class="env-badge env-mock">LOADING...</span>
+        </div>
+
+        <div class="auth-tabs" role="tablist">
+          <button id="tabSignIn" type="button" role="tab" aria-selected="true" class="auth-tab active">
+            Sign In
+          </button>
+          <button id="tabRegister" type="button" role="tab" aria-selected="false" class="auth-tab">
+            Create Profile
+          </button>
+        </div>
+
+        <form id="authForm" class="prompt-form" novalidate>
+          <div id="registerFields" class="register-fields hidden">
+            <div class="field">
+              <label for="authFullName">Full Name</label>
+              <input id="authFullName" name="full_name" type="text" autocomplete="name"
+                placeholder="e.g. Jane Wanjiku" />
+            </div>
+            <div class="field">
+              <label for="authBusinessName">Business / Counter Name <span class="optional-tag">(optional)</span></label>
+              <input id="authBusinessName" name="business_name" type="text" placeholder="e.g. Front Desk Till" />
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="authEmail">Email Address</label>
+            <input id="authEmail" name="email" type="email" autocomplete="email" placeholder="you@business.com"
+              required />
+          </div>
+
+          <div class="field">
+            <label for="authPassword">Password</label>
+            <input id="authPassword" name="password" type="password" autocomplete="current-password"
+              placeholder="Minimum 8 characters" required />
+          </div>
+
+          <div id="authErrorBox" class="status-banner status-error hidden" role="alert"></div>
+
+          <button id="authSubmitBtn" type="submit" class="btn btn-primary">Sign In</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- Authenticated Console -->
+    <div id="consoleView" class="hidden">
+      <header class="page-header">
+        <div>
+          <h1>STK Push Payment Console</h1>
+          <p class="subtitle">Initiate mobile money payment prompts across three ready input groups and monitor
+            real-time transaction records.</p>
+        </div>
+        <div class="header-right">
+          <span id="envBadge" class="env-badge env-mock">LOADING...</span>
+          <button id="adminToggleBtn" type="button" class="btn btn-outline hidden">Admin Panel</button>
+          <button id="profileBtn" type="button" class="profile-pill" aria-haspopup="dialog"
+            aria-controls="profileModal">
+            <span id="profileInitials" class="profile-avatar">U</span>
+            <span class="profile-meta">
+              <strong id="profileDisplayName">Profile</strong>
+              <small id="profileDisplaySub">Account</small>
+            </span>
+          </button>
+          <button id="logoutBtn" type="button" class="btn btn-outline">Sign Out</button>
+        </div>
+      </header>
+
+      <main id="consoleMain">
+        <section aria-labelledby="prompts-heading" class="section-block">
+          <div class="section-header">
+            <h2 id="prompts-heading">Payment Initiation Prompts</h2>
+            <span class="section-hint">Three ready input groups — submit independently or concurrently</span>
+          </div>
+
+          <div id="promptGrid" class="prompt-grid">
+            <!-- Prompt Group 1 -->
+            <article class="card prompt-card" data-slot="Prompt 1" data-slot-index="0">
+              <div class="card-header">
+                <h3 data-role="slotTitle">Prompt 1</h3>
+                <span class="state-pill state-ready" data-role="pill">Ready</span>
+              </div>
+              <form class="prompt-form" data-role="form" novalidate>
+                <div class="field-row">
+                  <div class="field">
+                    <label for="phone-1">Phone Number</label>
+                    <input id="phone-1" name="phone" type="tel" autocomplete="tel" placeholder="0712345678 or 2547..."
+                      required />
+                  </div>
+                  <div class="field">
+                    <label for="amount-1">Amount (KES)</label>
+                    <input id="amount-1" name="amount" type="number" min="1" max="250000" step="1"
+                      placeholder="e.g. 100" required />
+                  </div>
+                </div>
+                <p class="field-hint" data-role="phoneHint">Format: 07XXXXXXXX or 2547XXXXXXXX</p>
+                <div class="form-actions">
+                  <button type="submit" class="btn btn-primary" data-role="submitBtn">Send STK Push</button>
+                  <button type="button" class="btn btn-ghost" data-role="resetBtn">Reset</button>
+                </div>
+              </form>
+              <div class="status-banner hidden" data-role="statusBanner" aria-live="polite"></div>
+            </article>
+
+            <!-- Prompt Group 2 -->
+            <article class="card prompt-card" data-slot="Prompt 2" data-slot-index="1">
+              <div class="card-header">
+                <h3 data-role="slotTitle">Prompt 2</h3>
+                <span class="state-pill state-ready" data-role="pill">Ready</span>
+              </div>
+              <form class="prompt-form" data-role="form" novalidate>
+                <div class="field-row">
+                  <div class="field">
+                    <label for="phone-2">Phone Number</label>
+                    <input id="phone-2" name="phone" type="tel" autocomplete="tel" placeholder="0712345678 or 2547..."
+                      required />
+                  </div>
+                  <div class="field">
+                    <label for="amount-2">Amount (KES)</label>
+                    <input id="amount-2" name="amount" type="number" min="1" max="250000" step="1"
+                      placeholder="e.g. 250" required />
+                  </div>
+                </div>
+                <p class="field-hint" data-role="phoneHint">Format: 07XXXXXXXX or 2547XXXXXXXX</p>
+                <div class="form-actions">
+                  <button type="submit" class="btn btn-primary" data-role="submitBtn">Send STK Push</button>
+                  <button type="button" class="btn btn-ghost" data-role="resetBtn">Reset</button>
+                </div>
+              </form>
+              <div class="status-banner hidden" data-role="statusBanner" aria-live="polite"></div>
+            </article>
+
+            <!-- Prompt Group 3 -->
+            <article class="card prompt-card" data-slot="Prompt 3" data-slot-index="2">
+              <div class="card-header">
+                <h3 data-role="slotTitle">Prompt 3</h3>
+                <span class="state-pill state-ready" data-role="pill">Ready</span>
+              </div>
+              <form class="prompt-form" data-role="form" novalidate>
+                <div class="field-row">
+                  <div class="field">
+                    <label for="phone-3">Phone Number</label>
+                    <input id="phone-3" name="phone" type="tel" autocomplete="tel" placeholder="0712345678 or 2547..."
+                      required />
+                  </div>
+                  <div class="field">
+                    <label for="amount-3">Amount (KES)</label>
+                    <input id="amount-3" name="amount" type="number" min="1" max="250000" step="1"
+                      placeholder="e.g. 500" required />
+                  </div>
+                </div>
+                <p class="field-hint" data-role="phoneHint">Format: 07XXXXXXXX or 2547XXXXXXXX</p>
+                <div class="form-actions">
+                  <button type="submit" class="btn btn-primary" data-role="submitBtn">Send STK Push</button>
+                  <button type="button" class="btn btn-ghost" data-role="resetBtn">Reset</button>
+                </div>
+              </form>
+              <div class="status-banner hidden" data-role="statusBanner" aria-live="polite"></div>
+            </article>
+          </div>
+        </section>
+
+        <section aria-labelledby="records-heading" class="card records-card">
+          <div class="records-top">
+            <div>
+              <h2 id="records-heading">Transaction Records</h2>
+              <p class="section-hint">Live payment prompt history, receipt codes, and callback outcomes.</p>
+            </div>
+            <div class="toolbar-actions">
+              <button id="maskToggleBtn" type="button" class="btn btn-outline">Show Full Phones</button>
+              <button id="refreshBtn" type="button" class="btn btn-outline">Refresh</button>
+              <button id="exportCsvBtn" type="button" class="btn btn-outline">Export CSV</button>
+            </div>
+          </div>
+
+          <div class="summary-grid" aria-label="Transaction summary">
+            <div class="metric-box">
+              <span class="metric-label">Total Collected</span>
+              <strong id="metricCollected" class="metric-value">KES 0</strong>
+            </div>
+            <div class="metric-box">
+              <span class="metric-label">Successful</span>
+              <strong id="metricSuccess" class="metric-value text-success">0</strong>
+            </div>
+            <div class="metric-box">
+              <span class="metric-label">Pending</span>
+              <strong id="metricPending" class="metric-value text-pending">0</strong>
+            </div>
+            <div class="metric-box">
+              <span class="metric-label">Unsuccessful</span>
+              <strong id="metricFailed" class="metric-value text-failed">0</strong>
+            </div>
+          </div>
+
+          <div class="filter-bar">
+            <input id="searchInput" type="search" placeholder="Search by phone, receipt code, or prompt slot..."
+              aria-label="Search transactions" />
+            <select id="statusFilter" aria-label="Filter by status">
+              <option value="ALL">All Statuses</option>
+              <option value="SUCCESS">Success</option>
+              <option value="PENDING">Pending</option>
+              <option value="FAILED">Failed</option>
+              <option value="CANCELLED">Cancelled</option>
+              <option value="TIMED_OUT">Timed Out</option>
+            </select>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Prompt</th>
+                  <th>Phone</th>
+                  <th>Amount (KES)</th>
+                  <th>Status</th>
+                  <th>M-Pesa Receipt</th>
+                  <th id="actionsColHeader" class="hidden">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="txTableBody">
+                <tr>
+                  <td colspan="7" class="empty-cell">Loading transactions...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="pagination-bar">
+            <button id="prevPageBtn" type="button" class="btn btn-outline" disabled>Previous</button>
+            <span id="pageInfo" class="page-info">Page 1 of 1 (0 records)</span>
+            <button id="nextPageBtn" type="button" class="btn btn-outline" disabled>Next</button>
+          </div>
+        </section>
+      </main>
+
+      <!-- Admin Panel View (visible only to admin role when toggled) -->
+      <main id="adminView" class="hidden" aria-labelledby="adminHeading">
+        <section class="card">
+          <div class="records-top">
+            <div>
+              <h2 id="adminHeading">Admin Panel</h2>
+              <p class="section-hint">Manage operator accounts, review platform-wide transactions, and inspect webhook logs.</p>
+            </div>
+            <div class="toolbar-actions">
+              <button id="adminRefreshAllBtn" type="button" class="btn btn-outline">Refresh All</button>
+            </div>
+          </div>
+
+          <div class="summary-grid" aria-label="Platform overview">
+            <div class="metric-box">
+              <span class="metric-label">Platform Collected</span>
+              <strong id="adminStatCollected" class="metric-value">KES 0</strong>
+            </div>
+            <div class="metric-box">
+              <span class="metric-label">Today Collected</span>
+              <strong id="adminStatToday" class="metric-value text-success">KES 0</strong>
+            </div>
+            <div class="metric-box">
+              <span class="metric-label">Operators (Active / Total)</span>
+              <strong id="adminStatUsers" class="metric-value">0 / 0</strong>
+            </div>
+            <div class="metric-box">
+              <span class="metric-label">Payments (S / P / F)</span>
+              <strong id="adminStatTxBreakdown" class="metric-value">0 / 0 / 0</strong>
+            </div>
+          </div>
+
+          <div class="admin-tabs" role="tablist">
+            <button id="adminTabUsers" type="button" role="tab" aria-selected="true" class="admin-tab active">
+              Operators
+            </button>
+            <button id="adminTabTx" type="button" role="tab" aria-selected="false" class="admin-tab">
+              All Transactions
+            </button>
+            <button id="adminTabCallbacks" type="button" role="tab" aria-selected="false" class="admin-tab">
+              Webhook Logs
+            </button>
+          </div>
+
+          <!-- Operators Management Pane -->
+          <div id="adminPaneUsers" class="admin-pane">
+            <div class="admin-pane-toolbar">
+              <input id="adminUserSearch" type="search" placeholder="Search operators by name, email, or business..." aria-label="Search operators" />
+              <button id="adminToggleAddUserBtn" type="button" class="btn btn-primary">+ Add Operator</button>
+            </div>
+
+            <form id="adminAddUserForm" class="admin-add-form hidden" novalidate>
+              <div class="profile-two-col">
+                <div class="field">
+                  <label for="adminNewFullName">Full Name</label>
+                  <input id="adminNewFullName" type="text" placeholder="e.g. Samuel Njoroge" required />
+                </div>
+                <div class="field">
+                  <label for="adminNewBusiness">Business / Counter</label>
+                  <input id="adminNewBusiness" type="text" placeholder="Optional" />
+                </div>
+              </div>
+              <div class="profile-three-col">
+                <div class="field">
+                  <label for="adminNewEmail">Email</label>
+                  <input id="adminNewEmail" type="email" placeholder="operator@business.com" required />
+                </div>
+                <div class="field">
+                  <label for="adminNewPassword">Password</label>
+                  <input id="adminNewPassword" type="password" placeholder="Min 8 characters" required />
+                </div>
+                <div class="field">
+                  <label for="adminNewRole">Role</label>
+                  <select id="adminNewRole">
+                    <option value="user">Operator (user)</option>
+                    <option value="admin">Administrator (admin)</option>
+                  </select>
+                </div>
+              </div>
+              <div id="adminAddUserStatus" class="status-banner hidden"></div>
+              <div class="form-actions">
+                <button type="submit" class="btn btn-primary">Create Operator</button>
+                <button id="adminCancelAddUserBtn" type="button" class="btn btn-ghost">Cancel</button>
+              </div>
+            </form>
+
+            <div id="adminUsersActionStatus" class="status-banner hidden"></div>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Operator</th>
+                    <th>Business</th>
+                    <th>Role</th>
+                    <th>Status</th>
+                    <th>API Key</th>
+                    <th>Collected (KES)</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="adminUsersBody">
+                  <tr>
+                    <td colspan="7" class="empty-cell">Loading operators...</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Global Transactions Pane -->
+          <div id="adminPaneTx" class="admin-pane hidden">
+            <div class="filter-bar">
+              <select id="adminTxUserFilter" aria-label="Filter by operator">
+                <option value="ALL">All Operators</option>
+              </select>
+              <select id="adminTxStatusFilter" aria-label="Filter by status">
+                <option value="ALL">All Statuses</option>
+                <option value="SUCCESS">Success</option>
+                <option value="PENDING">Pending</option>
+                <option value="FAILED">Failed</option>
+                <option value="CANCELLED">Cancelled</option>
+                <option value="TIMED_OUT">Timed Out</option>
+              </select>
+              <input id="adminTxSearch" type="search" placeholder="Search phone, receipt, slot, or operator..." aria-label="Search all transactions" />
+              <button id="adminTxRefreshBtn" type="button" class="btn btn-outline">Refresh</button>
+              <button id="adminTxExportBtn" type="button" class="btn btn-outline">Export All CSV</button>
+            </div>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Operator</th>
+                    <th>Prompt</th>
+                    <th>Phone</th>
+                    <th>Amount (KES)</th>
+                    <th>Status</th>
+                    <th>M-Pesa Receipt</th>
+                  </tr>
+                </thead>
+                <tbody id="adminTxBody">
+                  <tr>
+                    <td colspan="7" class="empty-cell">Loading transactions...</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="pagination-bar">
+              <button id="adminTxPrevBtn" type="button" class="btn btn-outline" disabled>Previous</button>
+              <span id="adminTxPageInfo" class="page-info">Page 1 of 1 (0 records)</span>
+              <button id="adminTxNextBtn" type="button" class="btn btn-outline" disabled>Next</button>
+            </div>
+          </div>
+
+          <!-- Webhook Logs Pane -->
+          <div id="adminPaneCallbacks" class="admin-pane hidden">
+            <div class="admin-pane-toolbar">
+              <span class="section-hint">Recent inbound payment gateway callback events (latest 50).</span>
+              <button id="adminCallbacksRefreshBtn" type="button" class="btn btn-outline">Refresh Logs</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Received At</th>
+                    <th>Checkout ID</th>
+                    <th>Outcome</th>
+                    <th>Source IP</th>
+                    <th>Transaction ID</th>
+                  </tr>
+                </thead>
+                <tbody id="adminCallbacksBody">
+                  <tr>
+                    <td colspan="5" class="empty-cell">Loading callback logs...</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- User Profile Modal -->
+  <div id="profileModal" class="modal-backdrop hidden" role="dialog" aria-modal="true"
+    aria-labelledby="profileModalTitle">
+    <div class="card modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="profileModalTitle">Operator Profile</h2>
+          <p id="profileEmailSub" class="section-hint"></p>
+        </div>
+        <button id="closeProfileModalBtn" type="button" class="btn btn-outline btn-xs" aria-label="Close profile">
+          Close
+        </button>
+      </div>
+
+      <div class="profile-summary-grid">
+        <div class="metric-box">
+          <span class="metric-label">My Collected</span>
+          <strong id="profileStatCollected" class="metric-value">KES 0</strong>
+        </div>
+        <div class="metric-box">
+          <span class="metric-label">Successful</span>
+          <strong id="profileStatSuccess" class="metric-value text-success">0</strong>
+        </div>
+        <div class="metric-box">
+          <span class="metric-label">Role</span>
+          <strong id="profileStatRole" class="metric-value">user</strong>
+        </div>
+        <div class="metric-box">
+          <span class="metric-label">Member Since</span>
+          <strong id="profileStatJoined" class="metric-value">-</strong>
+        </div>
+      </div>
+
+      <div class="modal-sections">
+        <form id="profileDetailsForm" class="profile-section" novalidate>
+          <h3>Profile Details &amp; Prompt Labels</h3>
+          <div class="profile-two-col">
+            <div class="field">
+              <label for="profFullName">Full Name</label>
+              <input id="profFullName" name="full_name" type="text" required />
+            </div>
+            <div class="field">
+              <label for="profBusinessName">Business / Counter Name</label>
+              <input id="profBusinessName" name="business_name" type="text" placeholder="Optional" />
+            </div>
+          </div>
+          <div class="field">
+            <label for="profPhone">Contact Phone</label>
+            <input id="profPhone" name="phone_number" type="tel" placeholder="Optional (e.g. 0712345678)" />
+          </div>
+          <div class="profile-three-col">
+            <div class="field">
+              <label for="profLabel1">Slot 1 Label</label>
+              <input id="profLabel1" name="label_1" type="text" maxlength="24" required />
+            </div>
+            <div class="field">
+              <label for="profLabel2">Slot 2 Label</label>
+              <input id="profLabel2" name="label_2" type="text" maxlength="24" required />
+            </div>
+            <div class="field">
+              <label for="profLabel3">Slot 3 Label</label>
+              <input id="profLabel3" name="label_3" type="text" maxlength="24" required />
+            </div>
+          </div>
+          <div id="profileDetailsStatus" class="status-banner hidden"></div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary">Save Profile</button>
+          </div>
+        </form>
+
+        <form id="gatewayKeyForm" class="profile-section" novalidate>
+          <div class="section-title-row">
+            <h3>Merchant API Key Override</h3>
+            <span id="gatewayKeyStatusPill" class="state-pill state-ready">Shared Platform Key</span>
+          </div>
+          <p class="section-hint">Optional. Leave blank to use the shared platform key, or save your own encrypted
+            merchant API key.</p>
+          <div class="field">
+            <label for="profGatewayKey">Custom Merchant API Key</label>
+            <input id="profGatewayKey" name="api_key" type="password" autocomplete="off"
+              placeholder="Enter custom API key..." />
+          </div>
+          <div id="gatewayKeyStatus" class="status-banner hidden"></div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary">Save Key</button>
+            <button id="clearGatewayKeyBtn" type="button" class="btn btn-ghost">Use Shared Key</button>
+          </div>
+        </form>
+
+        <form id="passwordForm" class="profile-section" novalidate>
+          <h3>Change Password</h3>
+          <div class="profile-two-col">
+            <div class="field">
+              <label for="profCurrentPassword">Current Password</label>
+              <input id="profCurrentPassword" name="current_password" type="password" autocomplete="current-password"
+                required />
+            </div>
+            <div class="field">
+              <label for="profNewPassword">New Password</label>
+              <input id="profNewPassword" name="new_password" type="password" autocomplete="new-password"
+                placeholder="Min 8 characters" required />
+            </div>
+          </div>
+          <div id="passwordStatus" class="status-banner hidden"></div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-outline">Update Password</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Admin Reset User Password Modal -->
+  <div id="resetPasswordModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="resetPwTitle">
+    <div class="card modal-card modal-sm">
+      <div class="modal-header">
+        <div>
+          <h2 id="resetPwTitle">Reset Operator Password</h2>
+          <p id="resetPwTargetSub" class="section-hint"></p>
+        </div>
+        <button id="closeResetPwModalBtn" type="button" class="btn btn-outline btn-xs">Close</button>
+      </div>
+      <form id="adminResetPwForm" class="prompt-form" novalidate>
+        <div class="field">
+          <label for="adminResetPwInput">New Password</label>
+          <input id="adminResetPwInput" type="password" autocomplete="new-password" placeholder="Minimum 8 characters" required />
+        </div>
+        <div id="adminResetPwStatus" class="status-banner hidden"></div>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary">Reset Password</button>
+          <button id="cancelResetPwBtn" type="button" class="btn btn-ghost">Cancel</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/app.js" defer></script>
+</body>
+
+</html>

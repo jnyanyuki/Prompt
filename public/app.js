@@ -1,0 +1,1765 @@
+const INITIAL_POLL_DELAY_MS = 5000; // 5s grace delay before first check_status poll
+const POLL_INTERVAL_MS = 3500; // 3.5s cadence thereafter
+const MAX_POLL_ATTEMPTS = 26; // ~95 seconds total
+const MAX_AUTO_RETRIES_1037 = 2; // up to 2 automatic retries (3 total attempts)
+const RETRY_COOLDOWN_SEC = 6;
+
+function generateUuid() {
+  if (typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+const state = {
+  environment: "mock",
+  simulatorEnabled: false,
+  statusCheckEnabled: false,
+  user: null,
+  authMode: "login",
+  isAdminView: false,
+  adminActiveTab: "users",
+  adminTxPage: 1,
+  adminTxPageSize: 15,
+  adminTxTotalPages: 1,
+  resetPwUserId: null,
+  maskPhones: true,
+  page: 1,
+  pageSize: 10,
+  totalPages: 1
+};
+
+const cardControllers = [];
+
+// Views & header elements
+const authView = document.getElementById("authView");
+const consoleView = document.getElementById("consoleView");
+const authEnvBadge = document.getElementById("authEnvBadge");
+const envBadge = document.getElementById("envBadge");
+
+// Auth form elements
+const tabSignIn = document.getElementById("tabSignIn");
+const tabRegister = document.getElementById("tabRegister");
+const registerFields = document.getElementById("registerFields");
+const authForm = document.getElementById("authForm");
+const authFullName = document.getElementById("authFullName");
+const authBusinessName = document.getElementById("authBusinessName");
+const authEmail = document.getElementById("authEmail");
+const authPassword = document.getElementById("authPassword");
+const authErrorBox = document.getElementById("authErrorBox");
+const authSubmitBtn = document.getElementById("authSubmitBtn");
+
+// Header profile controls
+const adminToggleBtn = document.getElementById("adminToggleBtn");
+const consoleMain = document.getElementById("consoleMain");
+const adminView = document.getElementById("adminView");
+const profileBtn = document.getElementById("profileBtn");
+const profileInitials = document.getElementById("profileInitials");
+const profileDisplayName = document.getElementById("profileDisplayName");
+const profileDisplaySub = document.getElementById("profileDisplaySub");
+const logoutBtn = document.getElementById("logoutBtn");
+
+// Admin Panel elements
+const adminRefreshAllBtn = document.getElementById("adminRefreshAllBtn");
+const adminStatCollected = document.getElementById("adminStatCollected");
+const adminStatToday = document.getElementById("adminStatToday");
+const adminStatUsers = document.getElementById("adminStatUsers");
+const adminStatTxBreakdown = document.getElementById("adminStatTxBreakdown");
+const adminTabUsers = document.getElementById("adminTabUsers");
+const adminTabTx = document.getElementById("adminTabTx");
+const adminTabCallbacks = document.getElementById("adminTabCallbacks");
+const adminPaneUsers = document.getElementById("adminPaneUsers");
+const adminPaneTx = document.getElementById("adminPaneTx");
+const adminPaneCallbacks = document.getElementById("adminPaneCallbacks");
+const adminUserSearch = document.getElementById("adminUserSearch");
+const adminToggleAddUserBtn = document.getElementById("adminToggleAddUserBtn");
+const adminAddUserForm = document.getElementById("adminAddUserForm");
+const adminCancelAddUserBtn = document.getElementById("adminCancelAddUserBtn");
+const adminNewFullName = document.getElementById("adminNewFullName");
+const adminNewBusiness = document.getElementById("adminNewBusiness");
+const adminNewEmail = document.getElementById("adminNewEmail");
+const adminNewPassword = document.getElementById("adminNewPassword");
+const adminNewRole = document.getElementById("adminNewRole");
+const adminAddUserStatus = document.getElementById("adminAddUserStatus");
+const adminUsersActionStatus = document.getElementById("adminUsersActionStatus");
+const adminUsersBody = document.getElementById("adminUsersBody");
+
+const adminTxUserFilter = document.getElementById("adminTxUserFilter");
+const adminTxStatusFilter = document.getElementById("adminTxStatusFilter");
+const adminTxSearch = document.getElementById("adminTxSearch");
+const adminTxRefreshBtn = document.getElementById("adminTxRefreshBtn");
+const adminTxExportBtn = document.getElementById("adminTxExportBtn");
+const adminTxBody = document.getElementById("adminTxBody");
+const adminTxPrevBtn = document.getElementById("adminTxPrevBtn");
+const adminTxPageInfo = document.getElementById("adminTxPageInfo");
+const adminTxNextBtn = document.getElementById("adminTxNextBtn");
+
+const adminCallbacksRefreshBtn = document.getElementById("adminCallbacksRefreshBtn");
+const adminCallbacksBody = document.getElementById("adminCallbacksBody");
+
+const resetPasswordModal = document.getElementById("resetPasswordModal");
+const resetPwTargetSub = document.getElementById("resetPwTargetSub");
+const closeResetPwModalBtn = document.getElementById("closeResetPwModalBtn");
+const cancelResetPwBtn = document.getElementById("cancelResetPwBtn");
+const adminResetPwForm = document.getElementById("adminResetPwForm");
+const adminResetPwInput = document.getElementById("adminResetPwInput");
+const adminResetPwStatus = document.getElementById("adminResetPwStatus");
+
+// Profile modal elements
+const profileModal = document.getElementById("profileModal");
+const closeProfileModalBtn = document.getElementById("closeProfileModalBtn");
+const profileEmailSub = document.getElementById("profileEmailSub");
+const profileStatCollected = document.getElementById("profileStatCollected");
+const profileStatSuccess = document.getElementById("profileStatSuccess");
+const profileStatRole = document.getElementById("profileStatRole");
+const profileStatJoined = document.getElementById("profileStatJoined");
+
+const profileDetailsForm = document.getElementById("profileDetailsForm");
+const profFullName = document.getElementById("profFullName");
+const profBusinessName = document.getElementById("profBusinessName");
+const profPhone = document.getElementById("profPhone");
+const profLabel1 = document.getElementById("profLabel1");
+const profLabel2 = document.getElementById("profLabel2");
+const profLabel3 = document.getElementById("profLabel3");
+const profileDetailsStatus = document.getElementById("profileDetailsStatus");
+
+const gatewayKeyForm = document.getElementById("gatewayKeyForm");
+const gatewayKeyStatusPill = document.getElementById("gatewayKeyStatusPill");
+const profGatewayKey = document.getElementById("profGatewayKey");
+const gatewayKeyStatus = document.getElementById("gatewayKeyStatus");
+const clearGatewayKeyBtn = document.getElementById("clearGatewayKeyBtn");
+
+const passwordForm = document.getElementById("passwordForm");
+const profCurrentPassword = document.getElementById("profCurrentPassword");
+const profNewPassword = document.getElementById("profNewPassword");
+const passwordStatus = document.getElementById("passwordStatus");
+
+// Transaction table elements
+const searchInput = document.getElementById("searchInput");
+const statusFilter = document.getElementById("statusFilter");
+const refreshBtn = document.getElementById("refreshBtn");
+const exportCsvBtn = document.getElementById("exportCsvBtn");
+const maskToggleBtn = document.getElementById("maskToggleBtn");
+const txTableBody = document.getElementById("txTableBody");
+const actionsColHeader = document.getElementById("actionsColHeader");
+const prevPageBtn = document.getElementById("prevPageBtn");
+const nextPageBtn = document.getElementById("nextPageBtn");
+const pageInfo = document.getElementById("pageInfo");
+
+const metricCollected = document.getElementById("metricCollected");
+const metricSuccess = document.getElementById("metricSuccess");
+const metricPending = document.getElementById("metricPending");
+const metricFailed = document.getElementById("metricFailed");
+
+function normalizePhone(raw) {
+  const digits = String(raw || "").replace(/\D/g, "");
+  let normalized = digits;
+  if (digits.startsWith("0") && digits.length === 10) {
+    normalized = "254" + digits.slice(1);
+  } else if ((digits.startsWith("7") || digits.startsWith("1")) && digits.length === 9) {
+    normalized = "254" + digits;
+  }
+  return /^254[17]\d{8}$/.test(normalized) ? normalized : null;
+}
+
+function maskPhone(phone) {
+  const s = String(phone || "");
+  if (s.length < 9) return s;
+  return `${s.slice(0, 6)}***${s.slice(-3)}`;
+}
+
+function formatTime(iso) {
+  if (!iso) return "-";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "-";
+  return d.toLocaleString(undefined, {
+    month: "short",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit"
+  });
+}
+
+function formatDateOnly(iso) {
+  if (!iso) return "-";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "-";
+  return d.toLocaleDateString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "2-digit"
+  });
+}
+
+function getInitials(name, email) {
+  const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  }
+  if (parts.length === 1) {
+    return parts[0].slice(0, 2).toUpperCase();
+  }
+  return String(email || "U").slice(0, 1).toUpperCase();
+}
+
+function statusPillClass(status) {
+  switch (status) {
+    case "SUCCESS":
+      return "state-success";
+    case "PENDING":
+      return "state-pending";
+    case "CANCELLED":
+      return "state-cancelled";
+    case "TIMED_OUT":
+      return "state-timed_out";
+    case "FAILED":
+      return "state-failed";
+    default:
+      return "state-ready";
+  }
+}
+
+function statusLabel(status) {
+  switch (status) {
+    case "SUCCESS":
+      return "Paid";
+    case "PENDING":
+      return "Waiting PIN";
+    case "CANCELLED":
+      return "Cancelled";
+    case "TIMED_OUT":
+      return "Timed Out";
+    case "FAILED":
+      return "Failed";
+    default:
+      return "Ready";
+  }
+}
+
+function stopAllCardTimers() {
+  for (const ctrl of cardControllers) {
+    ctrl.resetCard();
+  }
+}
+
+function showInlineStatus(el, kind, message) {
+  el.textContent = message;
+  el.className = `status-banner status-${kind}`;
+}
+
+function hideInlineStatus(el) {
+  el.textContent = "";
+  el.className = "status-banner hidden";
+}
+
+function setAuthMode(mode) {
+  state.authMode = mode;
+  hideInlineStatus(authErrorBox);
+
+  const isRegister = mode === "register";
+  tabSignIn.classList.toggle("active", !isRegister);
+  tabSignIn.setAttribute("aria-selected", String(!isRegister));
+  tabRegister.classList.toggle("active", isRegister);
+  tabRegister.setAttribute("aria-selected", String(isRegister));
+
+  registerFields.classList.toggle("hidden", !isRegister);
+  authFullName.required = isRegister;
+  authPassword.setAttribute("autocomplete", isRegister ? "new-password" : "current-password");
+  authSubmitBtn.textContent = isRegister ? "Create Profile & Sign In" : "Sign In";
+}
+
+function applyUserToUI(user, stats = null) {
+  state.user = user;
+  if (!user) {
+    stopAllCardTimers();
+    closeProfileModal();
+    closeResetPwModal();
+    setAdminViewVisible(false);
+    adminToggleBtn.classList.add("hidden");
+    consoleView.classList.add("hidden");
+    authView.classList.remove("hidden");
+    return;
+  }
+
+  authView.classList.add("hidden");
+  consoleView.classList.remove("hidden");
+
+  if (user.role === "admin") {
+    adminToggleBtn.classList.remove("hidden");
+  } else {
+    adminToggleBtn.classList.add("hidden");
+    setAdminViewVisible(false);
+  }
+
+  profileInitials.textContent = getInitials(user.full_name, user.email);
+  profileDisplayName.textContent = user.full_name;
+  profileDisplaySub.textContent = user.business_name || user.email;
+
+  const labels = Array.isArray(user.prompt_labels) ? user.prompt_labels : [];
+  for (const ctrl of cardControllers) {
+    const label = labels[ctrl.index] || `Prompt ${ctrl.index + 1}`;
+    ctrl.setSlotLabel(label);
+  }
+
+  // Populate modal fields
+  profileEmailSub.textContent = user.email;
+  profileStatRole.textContent = user.role || "user";
+  profileStatJoined.textContent = formatDateOnly(user.created_at);
+  if (stats) {
+    profileStatCollected.textContent = `KES ${Number(stats.total_collected || 0).toLocaleString()}`;
+    profileStatSuccess.textContent = Number(stats.success_count || 0).toLocaleString();
+  }
+
+  profFullName.value = user.full_name || "";
+  profBusinessName.value = user.business_name || "";
+  profPhone.value = user.phone_number || "";
+  profLabel1.value = labels[0] || "Prompt 1";
+  profLabel2.value = labels[1] || "Prompt 2";
+  profLabel3.value = labels[2] || "Prompt 3";
+
+  if (user.has_custom_api_key) {
+    gatewayKeyStatusPill.className = "state-pill state-success";
+    gatewayKeyStatusPill.textContent = `Custom Key Active (••••${user.gateway_key_last4 || "****"})`;
+  } else {
+    gatewayKeyStatusPill.className = "state-pill state-ready";
+    gatewayKeyStatusPill.textContent = "Shared Platform Key";
+  }
+}
+
+function handleUnauthorized() {
+  applyUserToUI(null);
+  showInlineStatus(authErrorBox, "error", "Session ended. Please sign in again.");
+}
+
+async function apiFetch(url, options = {}) {
+  const res = await fetch(url, options);
+  if (res.status === 401 && !String(url).startsWith("/api/auth/login")) {
+    handleUnauthorized();
+  }
+  return res;
+}
+
+function openProfileModal() {
+  if (!state.user) return;
+  hideInlineStatus(profileDetailsStatus);
+  hideInlineStatus(gatewayKeyStatus);
+  hideInlineStatus(passwordStatus);
+  profGatewayKey.value = "";
+  profCurrentPassword.value = "";
+  profNewPassword.value = "";
+  profileModal.classList.remove("hidden");
+
+  apiFetch("/api/auth/me")
+    .then((r) => (r.ok ? r.json() : null))
+    .then((data) => {
+      if (data?.user) applyUserToUI(data.user, data.stats);
+    })
+    .catch(() => { });
+}
+
+function closeProfileModal() {
+  profileModal.classList.add("hidden");
+}
+
+async function simulateOutcome(txId, outcome) {
+  const res = await apiFetch(`/api/payments/${encodeURIComponent(txId)}/simulate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ outcome })
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || "Simulation failed");
+  }
+  return res.json();
+}
+
+async function checkTransactionStatus(txId) {
+  const res = await apiFetch(`/api/payments/${encodeURIComponent(txId)}/check-status`, {
+    method: "POST"
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || "Status check failed");
+  }
+  return res.json();
+}
+
+function setupPromptCard(cardEl) {
+  const index = Number(cardEl.dataset.slotIndex || 0);
+  const slotTitleEl = cardEl.querySelector('[data-role="slotTitle"]');
+  const form = cardEl.querySelector('[data-role="form"]');
+  const phoneInput = form.elements.phone;
+  const amountInput = form.elements.amount;
+  const phoneHint = cardEl.querySelector('[data-role="phoneHint"]');
+  const submitBtn = cardEl.querySelector('[data-role="submitBtn"]');
+  const resetBtn = cardEl.querySelector('[data-role="resetBtn"]');
+  const pill = cardEl.querySelector('[data-role="pill"]');
+  const banner = cardEl.querySelector('[data-role="statusBanner"]');
+
+  let slotLabel = cardEl.dataset.slot || `Prompt ${index + 1}`;
+  let pollTimer = null;
+  let elapsedTimer = null;
+  let retryCountdownTimer = null;
+  let activeTxId = null;
+  let currentAttemptGroupId = null;
+  let currentAttemptNumber = 1;
+  let lastPhone = "";
+  let lastAmount = 0;
+  let autoRetryStopped = false;
+
+  function stopTimers() {
+    if (pollTimer) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+    if (elapsedTimer) {
+      clearInterval(elapsedTimer);
+      elapsedTimer = null;
+    }
+    if (retryCountdownTimer) {
+      clearInterval(retryCountdownTimer);
+      retryCountdownTimer = null;
+    }
+  }
+
+  function setSlotLabel(label) {
+    slotLabel = String(label || "").trim() || `Prompt ${index + 1}`;
+    cardEl.dataset.slot = slotLabel;
+    if (slotTitleEl) {
+      slotTitleEl.textContent = slotLabel;
+    }
+  }
+
+  function setPill(status, labelOverride) {
+    pill.className = `state-pill ${statusPillClass(status)}`;
+    pill.textContent = labelOverride || statusLabel(status);
+  }
+
+  function isTimeout1037(tx) {
+    return (
+      tx &&
+      tx.status === "TIMED_OUT" &&
+      (String(tx.result_code || "") === "1037" || /1037/.test(tx.result_desc || ""))
+    );
+  }
+
+  function renderBanner(kind, mainText, metaText = "", simTxId = null, actionButtons = []) {
+    banner.textContent = "";
+    banner.className = `status-banner status-${kind}`;
+
+    const mainEl = document.createElement("div");
+    mainEl.textContent = mainText;
+    banner.appendChild(mainEl);
+
+    if (metaText) {
+      const metaEl = document.createElement("div");
+      metaEl.className = "status-meta";
+      metaEl.textContent = metaText;
+      banner.appendChild(metaEl);
+    }
+
+    if (Array.isArray(actionButtons) && actionButtons.length > 0) {
+      const actionRow = document.createElement("div");
+      actionRow.className = "sim-actions";
+      for (const spec of actionButtons) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn btn-outline btn-xs";
+        btn.textContent = spec.label;
+        btn.addEventListener("click", spec.onClick);
+        actionRow.appendChild(btn);
+      }
+      banner.appendChild(actionRow);
+    }
+
+    if (simTxId && state.simulatorEnabled) {
+      const simRow = document.createElement("div");
+      simRow.className = "sim-actions";
+
+      const buttons = [
+        { label: "Simulate Paid", outcome: "SUCCESS" },
+        { label: "Cancel", outcome: "CANCELLED" },
+        { label: "Timeout", outcome: "TIMED_OUT" }
+      ];
+
+      for (const spec of buttons) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn btn-outline btn-xs";
+        btn.textContent = spec.label;
+        btn.addEventListener("click", async () => {
+          btn.disabled = true;
+          try {
+            const data = await simulateOutcome(simTxId, spec.outcome);
+            handleResolvedTransaction(data.transaction);
+            loadTransactions();
+          } catch (err) {
+            renderBanner("error", err.message);
+          }
+        });
+        simRow.appendChild(btn);
+      }
+      banner.appendChild(simRow);
+    }
+  }
+
+  function showManualRetryBanner(tx, prefixNote) {
+    setPill("TIMED_OUT");
+    renderBanner(
+      "error",
+      prefixNote || "Payment timed out (1037 — user unreachable).",
+      `${tx.result_desc || "Ask customer to unlock phone and check cellular signal."}`,
+      null,
+      [
+        {
+          label: "Retry STK Push",
+          onClick: () => {
+            autoRetryStopped = false;
+            initiateAttempt({
+              phone: lastPhone,
+              amount: lastAmount,
+              attemptGroupId: currentAttemptGroupId,
+              attemptNumber: currentAttemptNumber + 1
+            });
+          }
+        }
+      ]
+    );
+  }
+
+  function startRetryCountdown(tx) {
+    stopTimers();
+    const nextAttempt = currentAttemptNumber + 1;
+    const totalMax = MAX_AUTO_RETRIES_1037 + 1;
+    let remaining = RETRY_COOLDOWN_SEC;
+
+    const triggerRetryNow = () => {
+      stopTimers();
+      initiateAttempt({
+        phone: lastPhone,
+        amount: lastAmount,
+        attemptGroupId: currentAttemptGroupId,
+        attemptNumber: nextAttempt
+      });
+    };
+
+    const drawCountdown = () => {
+      setPill("PENDING", `Retrying (${nextAttempt}/${totalMax})`);
+      renderBanner(
+        "info",
+        `Phone unreachable (1037). Retrying in ${remaining}s (Attempt ${nextAttempt} of ${totalMax})...`,
+        "Ask customer to unlock phone and check cellular signal.",
+        null,
+        [
+          {
+            label: "Retry Now",
+            onClick: triggerRetryNow
+          },
+          {
+            label: "Stop",
+            onClick: () => {
+              stopTimers();
+              autoRetryStopped = true;
+              showManualRetryBanner(
+                tx,
+                `Auto-retry stopped after Attempt ${currentAttemptNumber}.`
+              );
+            }
+          }
+        ]
+      );
+    };
+
+    drawCountdown();
+    retryCountdownTimer = setInterval(() => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        triggerRetryNow();
+        return;
+      }
+      drawCountdown();
+    }, 1000);
+  }
+
+  function handleResolvedTransaction(tx) {
+    if (!tx) return false;
+    stopTimers();
+
+    if (tx.status === "SUCCESS") {
+      setPill(tx.status);
+      if (tx.mpesa_receipt_number) {
+        renderBanner(
+          "success",
+          `Payment confirmed — M-Pesa Receipt: ${tx.mpesa_receipt_number}`,
+          `KES ${Number(tx.amount).toLocaleString()} from ${maskPhone(tx.phone_number)}`
+        );
+      } else {
+        renderBanner(
+          "success",
+          "Payment confirmed — awaiting M-Pesa receipt code",
+          `KES ${Number(tx.amount).toLocaleString()} from ${maskPhone(tx.phone_number)}`
+        );
+      }
+      return true;
+    }
+
+    if (isTimeout1037(tx) && lastPhone && lastAmount > 0) {
+      if (!autoRetryStopped && currentAttemptNumber <= MAX_AUTO_RETRIES_1037) {
+        startRetryCountdown(tx);
+        return true;
+      }
+      showManualRetryBanner(
+        tx,
+        `Phone unreachable after ${currentAttemptNumber} attempt${currentAttemptNumber > 1 ? "s" : ""} (1037).`
+      );
+      return true;
+    }
+
+    if (["FAILED", "CANCELLED", "TIMED_OUT"].includes(tx.status)) {
+      setPill(tx.status);
+      renderBanner(
+        "error",
+        `Payment ${tx.status.toLowerCase().replace("_", " ")}`,
+        tx.result_desc || "Transaction did not complete."
+      );
+      return true;
+    }
+    return false;
+  }
+
+  function startPolling(txId) {
+    stopTimers();
+    activeTxId = txId;
+    const startedAt = Date.now();
+    let attempts = 0;
+
+    const updatePendingBanner = () => {
+      const elapsedSec = Math.floor((Date.now() - startedAt) / 1000);
+      const attemptPrefix =
+        currentAttemptNumber > 1
+          ? `Attempt ${currentAttemptNumber} of ${MAX_AUTO_RETRIES_1037 + 1} · `
+          : "";
+      renderBanner(
+        "info",
+        "Prompt sent. Check the phone and enter your M-Pesa PIN.",
+        `${attemptPrefix}Waiting for confirmation (${elapsedSec}s)...`,
+        txId
+      );
+    };
+
+    updatePendingBanner();
+    elapsedTimer = setInterval(updatePendingBanner, 1000);
+
+    const scheduleNext = (delayMs) => {
+      if (attempts >= MAX_POLL_ATTEMPTS) {
+        stopTimers();
+        renderBanner(
+          "info",
+          "Still awaiting gateway callback.",
+          "Check the Transaction Records table below or use Refresh.",
+          txId
+        );
+        loadTransactions();
+        return;
+      }
+
+      pollTimer = setTimeout(async () => {
+        attempts += 1;
+        if (activeTxId !== txId || !state.user) return;
+        try {
+          const res = await apiFetch(`/api/payments/${encodeURIComponent(txId)}`);
+          if (res.ok) {
+            const tx = await res.json();
+            if (handleResolvedTransaction(tx)) {
+              loadTransactions();
+              return;
+            }
+          }
+        } catch {
+          // Retry on transient network hiccup
+        }
+        scheduleNext(POLL_INTERVAL_MS);
+      }, delayMs);
+    };
+
+    scheduleNext(INITIAL_POLL_DELAY_MS);
+  }
+
+  async function initiateAttempt({ phone, amount, attemptGroupId, attemptNumber }) {
+    stopTimers();
+    lastPhone = phone;
+    lastAmount = amount;
+    currentAttemptGroupId = attemptGroupId;
+    currentAttemptNumber = attemptNumber;
+
+    submitBtn.disabled = true;
+    setPill("PENDING", "Sending...");
+    const attemptNote =
+      attemptNumber > 1
+        ? ` (Attempt ${attemptNumber} of ${MAX_AUTO_RETRIES_1037 + 1})`
+        : "";
+    renderBanner(
+      "info",
+      `Sending STK Push to ${phone} for KES ${amount.toLocaleString()}${attemptNote}...`
+    );
+
+    const idempotencyKey = generateUuid();
+
+    try {
+      const res = await apiFetch("/api/payments/stk-push", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": idempotencyKey
+        },
+        body: JSON.stringify({
+          phone_number: phone,
+          amount,
+          slot_label: slotLabel,
+          attempt_group_id: attemptGroupId,
+          attempt_number: attemptNumber
+        })
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401) return;
+
+      if (res.status === 409 && data.status === "SUCCESS") {
+        handleResolvedTransaction({
+          status: "SUCCESS",
+          amount,
+          phone_number: phone,
+          mpesa_receipt_number: data.mpesa_receipt_number || null
+        });
+        await loadTransactions();
+        return;
+      }
+
+      if (!res.ok) {
+        setPill("FAILED");
+        renderBanner("error", data.error || "Failed to initiate STK Push.");
+        await loadTransactions();
+        return;
+      }
+
+      currentAttemptGroupId = data.attempt_group_id || attemptGroupId;
+      currentAttemptNumber = Number(data.attempt_number || attemptNumber);
+      setPill("PENDING");
+      await loadTransactions();
+      startPolling(data.transaction_id);
+    } catch {
+      setPill("FAILED");
+      renderBanner("error", "Network error while sending STK Push.");
+    } finally {
+      setTimeout(() => {
+        submitBtn.disabled = false;
+      }, 1200);
+    }
+  }
+
+  function resetCard() {
+    stopTimers();
+    activeTxId = null;
+    currentAttemptGroupId = null;
+    currentAttemptNumber = 1;
+    lastPhone = "";
+    lastAmount = 0;
+    autoRetryStopped = false;
+    form.reset();
+    phoneHint.className = "field-hint";
+    phoneHint.textContent = "Format: 07XXXXXXXX or 2547XXXXXXXX";
+    banner.className = "status-banner hidden";
+    banner.textContent = "";
+    setPill("READY", "Ready");
+    submitBtn.disabled = false;
+  }
+
+  phoneInput.addEventListener("input", () => {
+    const raw = phoneInput.value.trim();
+    if (!raw) {
+      phoneHint.className = "field-hint";
+      phoneHint.textContent = "Format: 07XXXXXXXX or 2547XXXXXXXX";
+      return;
+    }
+    const normalized = normalizePhone(raw);
+    if (normalized) {
+      phoneHint.className = "field-hint valid";
+      phoneHint.textContent = `Normalized: ${normalized}`;
+    } else {
+      phoneHint.className = "field-hint invalid";
+      phoneHint.textContent = "Enter 07XXXXXXXX, 01XXXXXXXX, or 2547XXXXXXXX";
+    }
+  });
+
+  resetBtn.addEventListener("click", resetCard);
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const phone = normalizePhone(phoneInput.value);
+    const amount = Number(amountInput.value);
+
+    if (!phone) {
+      setPill("FAILED", "Invalid");
+      renderBanner("error", "Enter a valid Kenyan mobile money number (07... or 2547...).");
+      phoneInput.focus();
+      return;
+    }
+    if (!Number.isInteger(amount) || amount < 1 || amount > 250000) {
+      setPill("FAILED", "Invalid");
+      renderBanner("error", "Amount must be a whole number between 1 and 250,000 KES.");
+      amountInput.focus();
+      return;
+    }
+
+    autoRetryStopped = false;
+    await initiateAttempt({
+      phone,
+      amount,
+      attemptGroupId: generateUuid(),
+      attemptNumber: 1
+    });
+  });
+
+  return { index, setSlotLabel, resetCard };
+}
+
+function renderSummary(summary) {
+  const s = summary || {};
+  metricCollected.textContent = `KES ${Number(s.total_collected || 0).toLocaleString()}`;
+  metricSuccess.textContent = Number(s.success_count || 0).toLocaleString();
+  metricPending.textContent = Number(s.pending_count || 0).toLocaleString();
+  metricFailed.textContent = Number(s.failed_count || 0).toLocaleString();
+}
+
+function showActionsColumn() {
+  return state.simulatorEnabled || state.statusCheckEnabled;
+}
+
+function renderTransactionsTable(items) {
+  txTableBody.textContent = "";
+  const hasActions = showActionsColumn();
+  const colSpan = hasActions ? 7 : 6;
+
+  if (!Array.isArray(items) || items.length === 0) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = colSpan;
+    td.className = "empty-cell";
+    td.textContent = "No matching transactions yet. Use any of the three payment prompts above.";
+    tr.appendChild(td);
+    txTableBody.appendChild(tr);
+    return;
+  }
+
+  for (const row of items) {
+    const tr = document.createElement("tr");
+
+    const timeTd = document.createElement("td");
+    timeTd.textContent = formatTime(row.created_at);
+    tr.appendChild(timeTd);
+
+    const slotTd = document.createElement("td");
+    const slotWrap = document.createElement("span");
+    slotWrap.className = "slot-cell";
+    const slotName = document.createElement("span");
+    slotName.textContent = row.slot_label || "-";
+    slotWrap.appendChild(slotName);
+    if (Number(row.attempt_number) > 1) {
+      const attemptBadge = document.createElement("span");
+      attemptBadge.className = "attempt-badge";
+      attemptBadge.textContent = `#${row.attempt_number}`;
+      attemptBadge.title = `Retry attempt #${row.attempt_number}`;
+      slotWrap.appendChild(attemptBadge);
+    }
+    slotTd.appendChild(slotWrap);
+    tr.appendChild(slotTd);
+
+    const phoneTd = document.createElement("td");
+    phoneTd.className = "mono";
+    phoneTd.textContent = state.maskPhones ? maskPhone(row.phone_number) : row.phone_number;
+    tr.appendChild(phoneTd);
+
+    const amountTd = document.createElement("td");
+    amountTd.textContent = Number(row.amount).toLocaleString();
+    tr.appendChild(amountTd);
+
+    const statusTd = document.createElement("td");
+    const badge = document.createElement("span");
+    badge.className = `state-pill ${statusPillClass(row.status)}`;
+    badge.textContent = row.status;
+    statusTd.appendChild(badge);
+    tr.appendChild(statusTd);
+
+    const noteTd = document.createElement("td");
+    noteTd.className = "note-cell";
+    if (row.mpesa_receipt_number) {
+      noteTd.classList.add("receipt-code");
+      noteTd.textContent = row.mpesa_receipt_number;
+      noteTd.title = row.result_desc || row.mpesa_receipt_number;
+    } else if (row.status === "SUCCESS") {
+      noteTd.classList.add("receipt-pending");
+      noteTd.textContent = "Pending receipt";
+      noteTd.title = row.result_desc || "Awaiting M-Pesa receipt code";
+    } else if (row.status === "PENDING") {
+      noteTd.textContent = "-";
+      noteTd.title = row.result_desc || "";
+    } else {
+      const noteText = row.result_desc || "-";
+      noteTd.textContent = noteText;
+      noteTd.title = noteText;
+    }
+    tr.appendChild(noteTd);
+
+    if (hasActions) {
+      const actionTd = document.createElement("td");
+      if (row.status === "PENDING") {
+        const wrap = document.createElement("div");
+        wrap.className = "row-actions";
+
+        if (state.simulatorEnabled) {
+          for (const [label, outcome] of [
+            ["Pay", "SUCCESS"],
+            ["Cancel", "CANCELLED"],
+            ["Expire", "TIMED_OUT"]
+          ]) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "btn btn-outline btn-xs";
+            btn.textContent = label;
+            btn.addEventListener("click", async () => {
+              btn.disabled = true;
+              try {
+                await simulateOutcome(row.id, outcome);
+                await loadTransactions();
+              } catch {
+                btn.disabled = false;
+              }
+            });
+            wrap.appendChild(btn);
+          }
+        } else if (state.statusCheckEnabled) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "btn btn-outline btn-xs";
+          btn.textContent = "Check Status";
+          btn.addEventListener("click", async () => {
+            btn.disabled = true;
+            btn.textContent = "Checking...";
+            try {
+              await checkTransactionStatus(row.id);
+              await loadTransactions();
+            } catch {
+              btn.disabled = false;
+              btn.textContent = "Check Status";
+            }
+          });
+          wrap.appendChild(btn);
+        }
+
+        actionTd.appendChild(wrap);
+      } else if (
+        state.statusCheckEnabled &&
+        row.status === "SUCCESS" &&
+        !row.mpesa_receipt_number
+      ) {
+        const wrap = document.createElement("div");
+        wrap.className = "row-actions";
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn btn-outline btn-xs";
+        btn.textContent = "Fetch Receipt";
+        btn.addEventListener("click", async () => {
+          btn.disabled = true;
+          btn.textContent = "Checking...";
+          try {
+            await checkTransactionStatus(row.id);
+            await loadTransactions();
+          } catch {
+            btn.disabled = false;
+            btn.textContent = "Fetch Receipt";
+          }
+        });
+        wrap.appendChild(btn);
+        actionTd.appendChild(wrap);
+      } else {
+        actionTd.textContent = "-";
+      }
+      tr.appendChild(actionTd);
+    }
+
+    txTableBody.appendChild(tr);
+  }
+}
+
+async function loadTransactions() {
+  if (!state.user) return;
+  const params = new URLSearchParams({
+    status: statusFilter.value,
+    q: searchInput.value.trim(),
+    page: String(state.page),
+    pageSize: String(state.pageSize)
+  });
+
+  try {
+    const res = await apiFetch(`/api/payments?${params.toString()}`);
+    if (res.status === 401) return;
+    if (!res.ok) throw new Error("Failed to fetch transactions");
+    const data = await res.json();
+
+    state.page = data.page || 1;
+    state.totalPages = data.totalPages || 1;
+
+    renderSummary(data.summary);
+    renderTransactionsTable(data.items);
+
+    pageInfo.textContent = `Page ${state.page} of ${state.totalPages} (${data.total || 0} records)`;
+    prevPageBtn.disabled = state.page <= 1;
+    nextPageBtn.disabled = state.page >= state.totalPages;
+  } catch {
+    txTableBody.textContent = "";
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = showActionsColumn() ? 7 : 6;
+    td.className = "empty-cell";
+    td.textContent = "Could not load transactions. Please click Refresh.";
+    tr.appendChild(td);
+    txTableBody.appendChild(tr);
+  }
+}
+
+async function loadConfig() {
+  try {
+    const res = await fetch("/api/config");
+    const cfg = await res.json();
+    state.environment = String(cfg.environment || "mock").toLowerCase();
+    state.simulatorEnabled = Boolean(cfg.simulatorEnabled);
+    state.statusCheckEnabled = Boolean(cfg.statusCheckEnabled);
+
+    const badgeClass =
+      state.environment === "live"
+        ? "env-badge env-live"
+        : state.environment === "sandbox"
+          ? "env-badge env-sandbox"
+          : "env-badge env-mock";
+    const badgeText = state.environment === "live" ? "LIVE" : "SANDBOX";
+
+    envBadge.className = badgeClass;
+    envBadge.textContent = badgeText;
+    authEnvBadge.className = badgeClass;
+    authEnvBadge.textContent = badgeText;
+
+    if (state.simulatorEnabled) {
+      actionsColHeader.textContent = "Mock Actions";
+      actionsColHeader.classList.remove("hidden");
+    } else if (state.statusCheckEnabled) {
+      actionsColHeader.textContent = "Actions";
+      actionsColHeader.classList.remove("hidden");
+    } else {
+      actionsColHeader.classList.add("hidden");
+    }
+  } catch {
+    envBadge.className = "env-badge env-mock";
+    envBadge.textContent = "SANDBOX";
+    authEnvBadge.className = "env-badge env-mock";
+    authEnvBadge.textContent = "SANDBOX";
+  }
+}
+
+async function bootstrapSession() {
+  try {
+    const res = await fetch("/api/auth/me");
+    if (!res.ok) {
+      applyUserToUI(null);
+      return;
+    }
+    const data = await res.json();
+    applyUserToUI(data.user, data.stats);
+    await loadTransactions();
+  } catch {
+    applyUserToUI(null);
+  }
+}
+
+// Auth UI listeners
+tabSignIn.addEventListener("click", () => setAuthMode("login"));
+tabRegister.addEventListener("click", () => setAuthMode("register"));
+
+authForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  hideInlineStatus(authErrorBox);
+
+  const isRegister = state.authMode === "register";
+  const endpoint = isRegister ? "/api/auth/register" : "/api/auth/login";
+  const payload = {
+    email: authEmail.value.trim(),
+    password: authPassword.value
+  };
+  if (isRegister) {
+    payload.full_name = authFullName.value.trim();
+    payload.business_name = authBusinessName.value.trim();
+  }
+
+  authSubmitBtn.disabled = true;
+  try {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showInlineStatus(authErrorBox, "error", data.error || "Authentication failed.");
+      return;
+    }
+    authForm.reset();
+    state.page = 1;
+    applyUserToUI(data.user, data.stats);
+    await loadTransactions();
+  } catch {
+    showInlineStatus(authErrorBox, "error", "Network error. Please try again.");
+  } finally {
+    authSubmitBtn.disabled = false;
+  }
+});
+
+logoutBtn.addEventListener("click", async () => {
+  try {
+    await fetch("/api/auth/logout", { method: "POST" });
+  } catch {
+    // Ignore network error on logout
+  }
+  applyUserToUI(null);
+});
+
+// Profile modal listeners
+profileBtn.addEventListener("click", openProfileModal);
+closeProfileModalBtn.addEventListener("click", closeProfileModal);
+profileModal.addEventListener("click", (e) => {
+  if (e.target === profileModal) closeProfileModal();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    if (!profileModal.classList.contains("hidden")) closeProfileModal();
+    if (!resetPasswordModal.classList.contains("hidden")) closeResetPwModal();
+  }
+});
+
+profileDetailsForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  hideInlineStatus(profileDetailsStatus);
+
+  const res = await apiFetch("/api/profile", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      full_name: profFullName.value.trim(),
+      business_name: profBusinessName.value.trim(),
+      phone_number: profPhone.value.trim(),
+      prompt_labels: [profLabel1.value.trim(), profLabel2.value.trim(), profLabel3.value.trim()]
+    })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    showInlineStatus(profileDetailsStatus, "error", data.error || "Could not update profile.");
+    return;
+  }
+  applyUserToUI(data.user);
+  showInlineStatus(profileDetailsStatus, "success", "Profile details saved.");
+});
+
+gatewayKeyForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  hideInlineStatus(gatewayKeyStatus);
+
+  const apiKey = profGatewayKey.value.trim();
+  if (!apiKey) {
+    showInlineStatus(gatewayKeyStatus, "error", "Enter a custom API key or click Use Shared Key.");
+    return;
+  }
+
+  const res = await apiFetch("/api/profile/gateway-key", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ api_key: apiKey })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    showInlineStatus(gatewayKeyStatus, "error", data.error || "Could not save API key.");
+    return;
+  }
+  profGatewayKey.value = "";
+  applyUserToUI(data.user);
+  showInlineStatus(gatewayKeyStatus, "success", "Custom merchant API key saved and encrypted.");
+});
+
+clearGatewayKeyBtn.addEventListener("click", async () => {
+  hideInlineStatus(gatewayKeyStatus);
+  const res = await apiFetch("/api/profile/gateway-key", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ clear: true })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    showInlineStatus(gatewayKeyStatus, "error", data.error || "Could not reset key.");
+    return;
+  }
+  profGatewayKey.value = "";
+  applyUserToUI(data.user);
+  showInlineStatus(gatewayKeyStatus, "success", "Reverted to shared platform API key.");
+});
+
+passwordForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  hideInlineStatus(passwordStatus);
+
+  const res = await apiFetch("/api/profile/password", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      current_password: profCurrentPassword.value,
+      new_password: profNewPassword.value
+    })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    showInlineStatus(passwordStatus, "error", data.error || "Could not update password.");
+    return;
+  }
+  profCurrentPassword.value = "";
+  profNewPassword.value = "";
+  showInlineStatus(passwordStatus, "success", "Password updated. Other sessions signed out.");
+});
+
+// Table controls
+let searchDebounce = null;
+searchInput.addEventListener("input", () => {
+  clearTimeout(searchDebounce);
+  searchDebounce = setTimeout(() => {
+    state.page = 1;
+    loadTransactions();
+  }, 220);
+});
+
+statusFilter.addEventListener("change", () => {
+  state.page = 1;
+  loadTransactions();
+});
+
+refreshBtn.addEventListener("click", loadTransactions);
+
+maskToggleBtn.addEventListener("click", () => {
+  state.maskPhones = !state.maskPhones;
+  maskToggleBtn.textContent = state.maskPhones ? "Show Full Phones" : "Mask Phones";
+  loadTransactions();
+});
+
+exportCsvBtn.addEventListener("click", () => {
+  const params = new URLSearchParams({
+    status: statusFilter.value,
+    q: searchInput.value.trim()
+  });
+  window.location.href = `/api/payments/export?${params.toString()}`;
+});
+
+prevPageBtn.addEventListener("click", () => {
+  if (state.page > 1) {
+    state.page -= 1;
+    loadTransactions();
+  }
+});
+
+nextPageBtn.addEventListener("click", () => {
+  if (state.page < state.totalPages) {
+    state.page += 1;
+    loadTransactions();
+  }
+});
+
+for (const card of document.querySelectorAll(".prompt-card")) {
+  cardControllers.push(setupPromptCard(card));
+}
+
+// Admin Panel functions & listeners
+function setAdminViewVisible(visible) {
+  state.isAdminView = Boolean(visible && state.user?.role === "admin");
+  consoleMain.classList.toggle("hidden", state.isAdminView);
+  adminView.classList.toggle("hidden", !state.isAdminView);
+  adminToggleBtn.textContent = state.isAdminView ? "Payment Console" : "Admin Panel";
+  if (state.isAdminView) {
+    loadAdminAll();
+  }
+}
+
+function setAdminSubTab(tab) {
+  state.adminActiveTab = tab;
+  adminTabUsers.classList.toggle("active", tab === "users");
+  adminTabUsers.setAttribute("aria-selected", String(tab === "users"));
+  adminTabTx.classList.toggle("active", tab === "tx");
+  adminTabTx.setAttribute("aria-selected", String(tab === "tx"));
+  adminTabCallbacks.classList.toggle("active", tab === "callbacks");
+  adminTabCallbacks.setAttribute("aria-selected", String(tab === "callbacks"));
+
+  adminPaneUsers.classList.toggle("hidden", tab !== "users");
+  adminPaneTx.classList.toggle("hidden", tab !== "tx");
+  adminPaneCallbacks.classList.toggle("hidden", tab !== "callbacks");
+
+  if (tab === "users") loadAdminUsers();
+  else if (tab === "tx") loadAdminTransactions();
+  else if (tab === "callbacks") loadAdminCallbacks();
+}
+
+function openResetPwModal(user) {
+  state.resetPwUserId = user.id;
+  resetPwTargetSub.textContent = `${user.full_name} (${user.email})`;
+  adminResetPwInput.value = "";
+  hideInlineStatus(adminResetPwStatus);
+  resetPasswordModal.classList.remove("hidden");
+  adminResetPwInput.focus();
+}
+
+function closeResetPwModal() {
+  state.resetPwUserId = null;
+  adminResetPwInput.value = "";
+  hideInlineStatus(adminResetPwStatus);
+  resetPasswordModal.classList.add("hidden");
+}
+
+async function loadAdminOverview() {
+  const res = await apiFetch("/api/admin/overview");
+  if (!res.ok) return;
+  const ov = await res.json();
+  adminStatCollected.textContent = `KES ${Number(ov.total_collected || 0).toLocaleString()}`;
+  adminStatToday.textContent = `KES ${Number(ov.today_collected || 0).toLocaleString()}`;
+  adminStatUsers.textContent = `${Number(ov.active_users || 0)} / ${Number(ov.total_users || 0)}`;
+  adminStatTxBreakdown.textContent = `${Number(ov.success_count || 0)} / ${Number(ov.pending_count || 0)} / ${Number(ov.failed_count || 0)}`;
+}
+
+async function updateAdminUser(userId, payload) {
+  hideInlineStatus(adminUsersActionStatus);
+  const res = await apiFetch(`/api/admin/users/${encodeURIComponent(userId)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    showInlineStatus(adminUsersActionStatus, "error", data.error || "Could not update operator.");
+    return;
+  }
+  showInlineStatus(
+    adminUsersActionStatus,
+    "success",
+    `Updated ${data.user.full_name} (${data.user.role}, ${data.user.is_active ? "Active" : "Suspended"}).`
+  );
+  await Promise.all([loadAdminOverview(), loadAdminUsers()]);
+}
+
+function populateAdminUserFilter(users) {
+  const previous = adminTxUserFilter.value || "ALL";
+  adminTxUserFilter.textContent = "";
+  const allOpt = document.createElement("option");
+  allOpt.value = "ALL";
+  allOpt.textContent = "All Operators";
+  adminTxUserFilter.appendChild(allOpt);
+
+  for (const u of users) {
+    const opt = document.createElement("option");
+    opt.value = u.id;
+    opt.textContent = `${u.full_name} (${u.email})`;
+    adminTxUserFilter.appendChild(opt);
+  }
+  adminTxUserFilter.value = users.some((u) => u.id === previous) ? previous : "ALL";
+}
+
+function renderAdminUsersTable(users) {
+  adminUsersBody.textContent = "";
+  if (!Array.isArray(users) || users.length === 0) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 7;
+    td.className = "empty-cell";
+    td.textContent = "No matching operators found.";
+    tr.appendChild(td);
+    adminUsersBody.appendChild(tr);
+    return;
+  }
+
+  for (const u of users) {
+    const tr = document.createElement("tr");
+
+    const opTd = document.createElement("td");
+    const wrap = document.createElement("div");
+    wrap.className = "user-cell";
+    const nameEl = document.createElement("strong");
+    nameEl.textContent = u.full_name;
+    const emailEl = document.createElement("small");
+    emailEl.textContent = u.email;
+    wrap.appendChild(nameEl);
+    wrap.appendChild(emailEl);
+    opTd.appendChild(wrap);
+    tr.appendChild(opTd);
+
+    const bizTd = document.createElement("td");
+    bizTd.textContent = u.business_name || "-";
+    tr.appendChild(bizTd);
+
+    const roleTd = document.createElement("td");
+    const rolePill = document.createElement("span");
+    rolePill.className = `state-pill ${u.role === "admin" ? "state-pending" : "state-ready"}`;
+    rolePill.textContent = u.role;
+    roleTd.appendChild(rolePill);
+    tr.appendChild(roleTd);
+
+    const statusTd = document.createElement("td");
+    const activePill = document.createElement("span");
+    activePill.className = `state-pill ${u.is_active ? "status-active" : "status-suspended"}`;
+    activePill.textContent = u.is_active ? "Active" : "Suspended";
+    statusTd.appendChild(activePill);
+    tr.appendChild(statusTd);
+
+    const keyTd = document.createElement("td");
+    keyTd.className = "mono";
+    keyTd.textContent = u.has_custom_api_key ? `Custom ••••${u.gateway_key_last4 || ""}` : "Shared";
+    tr.appendChild(keyTd);
+
+    const colTd = document.createElement("td");
+    colTd.textContent = `${Number(u.total_collected || 0).toLocaleString()} (${Number(u.tx_count || 0)})`;
+    tr.appendChild(colTd);
+
+    const actTd = document.createElement("td");
+    const actWrap = document.createElement("div");
+    actWrap.className = "row-actions";
+
+    const isSelf = state.user && u.id === state.user.id;
+    const roleBtn = document.createElement("button");
+    roleBtn.type = "button";
+    roleBtn.className = "btn btn-outline btn-xs";
+    roleBtn.textContent = u.role === "admin" ? "Make User" : "Make Admin";
+    roleBtn.disabled = isSelf && u.role === "admin";
+    roleBtn.addEventListener("click", () =>
+      updateAdminUser(u.id, { role: u.role === "admin" ? "user" : "admin" })
+    );
+    actWrap.appendChild(roleBtn);
+
+    const suspBtn = document.createElement("button");
+    suspBtn.type = "button";
+    suspBtn.className = "btn btn-outline btn-xs";
+    suspBtn.textContent = u.is_active ? "Suspend" : "Activate";
+    suspBtn.disabled = isSelf && u.is_active;
+    suspBtn.addEventListener("click", () =>
+      updateAdminUser(u.id, { is_active: !u.is_active })
+    );
+    actWrap.appendChild(suspBtn);
+
+    const pwBtn = document.createElement("button");
+    pwBtn.type = "button";
+    pwBtn.className = "btn btn-outline btn-xs";
+    pwBtn.textContent = "Reset PW";
+    pwBtn.addEventListener("click", () => openResetPwModal(u));
+    actWrap.appendChild(pwBtn);
+
+    actTd.appendChild(actWrap);
+    tr.appendChild(actTd);
+
+    adminUsersBody.appendChild(tr);
+  }
+}
+
+async function loadAdminUsers() {
+  const params = new URLSearchParams({ q: adminUserSearch.value.trim() });
+  const res = await apiFetch(`/api/admin/users?${params.toString()}`);
+  if (!res.ok) return;
+  const data = await res.json();
+  const users = data.users || [];
+  renderAdminUsersTable(users);
+  if (!adminUserSearch.value.trim()) {
+    populateAdminUserFilter(users);
+  }
+}
+
+function renderAdminTransactionsTable(items) {
+  adminTxBody.textContent = "";
+  if (!Array.isArray(items) || items.length === 0) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 7;
+    td.className = "empty-cell";
+    td.textContent = "No platform transactions found.";
+    tr.appendChild(td);
+    adminTxBody.appendChild(tr);
+    return;
+  }
+
+  for (const row of items) {
+    const tr = document.createElement("tr");
+
+    const timeTd = document.createElement("td");
+    timeTd.textContent = formatTime(row.created_at);
+    tr.appendChild(timeTd);
+
+    const userTd = document.createElement("td");
+    const uWrap = document.createElement("div");
+    uWrap.className = "user-cell";
+    const uName = document.createElement("strong");
+    uName.textContent = row.user_name || "Unassigned";
+    const uEmail = document.createElement("small");
+    uEmail.textContent = row.user_email || "-";
+    uWrap.appendChild(uName);
+    uWrap.appendChild(uEmail);
+    userTd.appendChild(uWrap);
+    tr.appendChild(userTd);
+
+    const slotTd = document.createElement("td");
+    const slotWrap = document.createElement("span");
+    slotWrap.className = "slot-cell";
+    const slotName = document.createElement("span");
+    slotName.textContent = row.slot_label || "-";
+    slotWrap.appendChild(slotName);
+    if (Number(row.attempt_number) > 1) {
+      const attemptBadge = document.createElement("span");
+      attemptBadge.className = "attempt-badge";
+      attemptBadge.textContent = `#${row.attempt_number}`;
+      slotWrap.appendChild(attemptBadge);
+    }
+    slotTd.appendChild(slotWrap);
+    tr.appendChild(slotTd);
+
+    const phoneTd = document.createElement("td");
+    phoneTd.className = "mono";
+    phoneTd.textContent = row.phone_number;
+    tr.appendChild(phoneTd);
+
+    const amountTd = document.createElement("td");
+    amountTd.textContent = Number(row.amount).toLocaleString();
+    tr.appendChild(amountTd);
+
+    const statusTd = document.createElement("td");
+    const badge = document.createElement("span");
+    badge.className = `state-pill ${statusPillClass(row.status)}`;
+    badge.textContent = row.status;
+    statusTd.appendChild(badge);
+    tr.appendChild(statusTd);
+
+    const noteTd = document.createElement("td");
+    noteTd.className = "note-cell";
+    if (row.mpesa_receipt_number) {
+      noteTd.classList.add("receipt-code");
+      noteTd.textContent = row.mpesa_receipt_number;
+      noteTd.title = row.result_desc || row.mpesa_receipt_number;
+    } else if (row.status === "SUCCESS") {
+      noteTd.classList.add("receipt-pending");
+      noteTd.textContent = "Pending receipt";
+      noteTd.title = row.result_desc || "";
+    } else {
+      noteTd.textContent = row.result_desc || "-";
+      noteTd.title = row.result_desc || "";
+    }
+    tr.appendChild(noteTd);
+
+    adminTxBody.appendChild(tr);
+  }
+}
+
+async function loadAdminTransactions() {
+  const params = new URLSearchParams({
+    userId: adminTxUserFilter.value || "ALL",
+    status: adminTxStatusFilter.value || "ALL",
+    q: adminTxSearch.value.trim(),
+    page: String(state.adminTxPage),
+    pageSize: String(state.adminTxPageSize)
+  });
+
+  const res = await apiFetch(`/api/admin/transactions?${params.toString()}`);
+  if (!res.ok) return;
+  const data = await res.json();
+
+  state.adminTxPage = data.page || 1;
+  state.adminTxTotalPages = data.totalPages || 1;
+  renderAdminTransactionsTable(data.items);
+  adminTxPageInfo.textContent = `Page ${state.adminTxPage} of ${state.adminTxTotalPages} (${data.total || 0} records)`;
+  adminTxPrevBtn.disabled = state.adminTxPage <= 1;
+  adminTxNextBtn.disabled = state.adminTxPage >= state.adminTxTotalPages;
+}
+
+async function loadAdminCallbacks() {
+  const res = await apiFetch("/api/admin/callbacks?limit=50");
+  if (!res.ok) return;
+  const data = await res.json();
+  const logs = data.logs || [];
+
+  adminCallbacksBody.textContent = "";
+  if (logs.length === 0) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 5;
+    td.className = "empty-cell";
+    td.textContent = "No webhook callback events recorded yet.";
+    tr.appendChild(td);
+    adminCallbacksBody.appendChild(tr);
+    return;
+  }
+
+  for (const log of logs) {
+    const tr = document.createElement("tr");
+
+    const timeTd = document.createElement("td");
+    timeTd.textContent = formatTime(log.received_at);
+    tr.appendChild(timeTd);
+
+    const coTd = document.createElement("td");
+    coTd.className = "mono";
+    coTd.textContent = log.checkout_request_id;
+    tr.appendChild(coTd);
+
+    const outTd = document.createElement("td");
+    const pill = document.createElement("span");
+    pill.className = `state-pill ${log.outcome === "APPLIED" ? "state-success" : "state-ready"}`;
+    pill.textContent = log.outcome;
+    outTd.appendChild(pill);
+    tr.appendChild(outTd);
+
+    const ipTd = document.createElement("td");
+    ipTd.className = "mono";
+    ipTd.textContent = log.source_ip || "-";
+    tr.appendChild(ipTd);
+
+    const txTd = document.createElement("td");
+    txTd.className = "mono";
+    txTd.textContent = log.transaction_id || "-";
+    tr.appendChild(txTd);
+
+    adminCallbacksBody.appendChild(tr);
+  }
+}
+
+async function loadAdminAll() {
+  await loadAdminOverview();
+  if (state.adminActiveTab === "users") await loadAdminUsers();
+  else if (state.adminActiveTab === "tx") await loadAdminTransactions();
+  else await loadAdminCallbacks();
+}
+
+adminToggleBtn.addEventListener("click", () => {
+  setAdminViewVisible(!state.isAdminView);
+});
+adminRefreshAllBtn.addEventListener("click", loadAdminAll);
+adminTabUsers.addEventListener("click", () => setAdminSubTab("users"));
+adminTabTx.addEventListener("click", () => setAdminSubTab("tx"));
+adminTabCallbacks.addEventListener("click", () => setAdminSubTab("callbacks"));
+
+let adminUserDebounce = null;
+adminUserSearch.addEventListener("input", () => {
+  clearTimeout(adminUserDebounce);
+  adminUserDebounce = setTimeout(loadAdminUsers, 220);
+});
+
+adminToggleAddUserBtn.addEventListener("click", () => {
+  hideInlineStatus(adminAddUserStatus);
+  adminAddUserForm.classList.toggle("hidden");
+});
+adminCancelAddUserBtn.addEventListener("click", () => {
+  adminAddUserForm.reset();
+  hideInlineStatus(adminAddUserStatus);
+  adminAddUserForm.classList.add("hidden");
+});
+
+adminAddUserForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  hideInlineStatus(adminAddUserStatus);
+
+  const res = await apiFetch("/api/admin/users", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      full_name: adminNewFullName.value.trim(),
+      business_name: adminNewBusiness.value.trim(),
+      email: adminNewEmail.value.trim(),
+      password: adminNewPassword.value,
+      role: adminNewRole.value
+    })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    showInlineStatus(adminAddUserStatus, "error", data.error || "Could not create operator.");
+    return;
+  }
+  adminAddUserForm.reset();
+  adminAddUserForm.classList.add("hidden");
+  showInlineStatus(adminUsersActionStatus, "success", `Created operator ${data.user.full_name}.`);
+  await Promise.all([loadAdminOverview(), loadAdminUsers()]);
+});
+
+let adminTxDebounce = null;
+adminTxSearch.addEventListener("input", () => {
+  clearTimeout(adminTxDebounce);
+  adminTxDebounce = setTimeout(() => {
+    state.adminTxPage = 1;
+    loadAdminTransactions();
+  }, 220);
+});
+adminTxUserFilter.addEventListener("change", () => {
+  state.adminTxPage = 1;
+  loadAdminTransactions();
+});
+adminTxStatusFilter.addEventListener("change", () => {
+  state.adminTxPage = 1;
+  loadAdminTransactions();
+});
+adminTxRefreshBtn.addEventListener("click", loadAdminTransactions);
+adminTxExportBtn.addEventListener("click", () => {
+  const params = new URLSearchParams({
+    userId: adminTxUserFilter.value || "ALL",
+    status: adminTxStatusFilter.value || "ALL",
+    q: adminTxSearch.value.trim()
+  });
+  window.location.href = `/api/admin/transactions/export?${params.toString()}`;
+});
+adminTxPrevBtn.addEventListener("click", () => {
+  if (state.adminTxPage > 1) {
+    state.adminTxPage -= 1;
+    loadAdminTransactions();
+  }
+});
+adminTxNextBtn.addEventListener("click", () => {
+  if (state.adminTxPage < state.adminTxTotalPages) {
+    state.adminTxPage += 1;
+    loadAdminTransactions();
+  }
+});
+adminCallbacksRefreshBtn.addEventListener("click", loadAdminCallbacks);
+
+closeResetPwModalBtn.addEventListener("click", closeResetPwModal);
+cancelResetPwBtn.addEventListener("click", closeResetPwModal);
+resetPasswordModal.addEventListener("click", (e) => {
+  if (e.target === resetPasswordModal) closeResetPwModal();
+});
+adminResetPwForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!state.resetPwUserId) return;
+  hideInlineStatus(adminResetPwStatus);
+
+  const res = await apiFetch(
+    `/api/admin/users/${encodeURIComponent(state.resetPwUserId)}/reset-password`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ new_password: adminResetPwInput.value })
+    }
+  );
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    showInlineStatus(adminResetPwStatus, "error", data.error || "Could not reset password.");
+    return;
+  }
+  closeResetPwModal();
+  showInlineStatus(adminUsersActionStatus, "success", "Operator password reset and active sessions cleared.");
+});
+
+loadConfig().then(bootstrapSession);

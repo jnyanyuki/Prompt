@@ -204,6 +204,10 @@ describe("Mock STK Push API, callback idempotency, and records", () => {
     assert.match(html, /id="authView"/);
     assert.match(html, /id="consoleView"/);
     assert.match(html, /id="profileModal"/);
+    assert.match(html, /id="mobileDeckMinusBtn"/);
+    assert.match(html, /id="mobileDeckPlusBtn"/);
+    assert.match(html, /id="desktopAddSetBtn"/);
+    assert.match(html, /id="desktopRemoveSetBtn"/);
     assert.match(html, /Prompt 1/);
     assert.match(html, /Prompt 2/);
     assert.match(html, /Prompt 3/);

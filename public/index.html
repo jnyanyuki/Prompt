@@ -89,9 +89,25 @@
 
       <main id="consoleMain">
         <section aria-labelledby="prompts-heading" class="section-block">
-          <div class="section-header">
-            <h2 id="prompts-heading">Payment Initiation Prompts</h2>
-            <span class="section-hint">Three ready input groups — submit independently or concurrently</span>
+          <div class="section-header prompts-section-header">
+            <div>
+              <h2 id="prompts-heading">Payment Initiation Prompts</h2>
+              <p id="promptsSectionHint" class="section-hint">Three ready input groups — submit independently or concurrently</p>
+            </div>
+            <div class="deck-controls">
+              <!-- Mobile deck stepper (1 to 4 decks) -->
+              <div class="deck-stepper deck-controls-mobile" role="group" aria-label="Prompt deck count">
+                <button id="mobileDeckMinusBtn" type="button" class="btn btn-outline btn-icon" aria-label="Remove prompt deck">−</button>
+                <span id="mobileDeckCountLabel" class="deck-count-label">1 / 4</span>
+                <button id="mobileDeckPlusBtn" type="button" class="btn btn-outline btn-icon" aria-label="Add prompt deck">+</button>
+              </div>
+              <!-- Desktop set controls (sets of 3) -->
+              <div class="deck-set-controls deck-controls-desktop" role="group" aria-label="Prompt deck sets">
+                <span id="desktopDeckCountLabel" class="deck-count-label">3 Decks</span>
+                <button id="desktopRemoveSetBtn" type="button" class="btn btn-outline btn-xs hidden">− Remove Set</button>
+                <button id="desktopAddSetBtn" type="button" class="btn btn-outline btn-xs">+ Add Set of 3</button>
+              </div>
+            </div>
           </div>
 
           <div id="promptGrid" class="prompt-grid">

@@ -3,6 +3,11 @@ const POLL_INTERVAL_MS = 3500; // 3.5s cadence thereafter
 const MAX_POLL_ATTEMPTS = 26; // ~95 seconds total
 const MAX_AUTO_RETRIES_1037 = 2; // up to 2 automatic retries (3 total attempts)
 const RETRY_COOLDOWN_SEC = 6;
+const MOBILE_MIN_DECKS = 1;
+const MOBILE_MAX_DECKS = 4;
+const DESKTOP_SET_SIZE = 3;
+const DESKTOP_MIN_SETS = 1;
+const DESKTOP_MAX_SETS = 4; // up to 12 decks (4 rows of 3)
 
 function generateUuid() {
   if (typeof crypto.randomUUID === "function") {
@@ -30,7 +35,9 @@ const state = {
   maskPhones: true,
   page: 1,
   pageSize: 10,
-  totalPages: 1
+  totalPages: 1,
+  mobileDeckCount: 1,
+  desktopSetCount: 1
 };
 
 const cardControllers = [];
@@ -40,6 +47,15 @@ const authView = document.getElementById("authView");
 const consoleView = document.getElementById("consoleView");
 const authEnvBadge = document.getElementById("authEnvBadge");
 const envBadge = document.getElementById("envBadge");
+const promptGrid = document.getElementById("promptGrid");
+const promptsSectionHint = document.getElementById("promptsSectionHint");
+const mobileDeckMinusBtn = document.getElementById("mobileDeckMinusBtn");
+const mobileDeckPlusBtn = document.getElementById("mobileDeckPlusBtn");
+const mobileDeckCountLabel = document.getElementById("mobileDeckCountLabel");
+const desktopDeckCountLabel = document.getElementById("desktopDeckCountLabel");
+const desktopRemoveSetBtn = document.getElementById("desktopRemoveSetBtn");
+const desktopAddSetBtn = document.getElementById("desktopAddSetBtn");
+const mobileViewportQuery = window.matchMedia("(max-width: 960px)");
 
 // Auth form elements
 const tabSignIn = document.getElementById("tabSignIn");
@@ -829,7 +845,161 @@ function setupPromptCard(cardEl) {
     });
   });
 
-  return { index, setSlotLabel, resetCard };
+  return { index, el: cardEl, setSlotLabel, resetCard, stopTimers };
+}
+
+function createPromptCardElement(index) {
+  const num = index + 1;
+  const article = document.createElement("article");
+  article.className = "card prompt-card";
+  article.dataset.slot = `Prompt ${num}`;
+  article.dataset.slotIndex = String(index);
+
+  const header = document.createElement("div");
+  header.className = "card-header";
+  const title = document.createElement("h3");
+  title.dataset.role = "slotTitle";
+  title.textContent = `Prompt ${num}`;
+  const pill = document.createElement("span");
+  pill.className = "state-pill state-ready";
+  pill.dataset.role = "pill";
+  pill.textContent = "Ready";
+  header.append(title, pill);
+
+  const form = document.createElement("form");
+  form.className = "prompt-form";
+  form.dataset.role = "form";
+  form.noValidate = true;
+
+  const fieldRow = document.createElement("div");
+  fieldRow.className = "field-row";
+
+  const phoneField = document.createElement("div");
+  phoneField.className = "field";
+  const phoneLabel = document.createElement("label");
+  phoneLabel.setAttribute("for", `phone-${num}`);
+  phoneLabel.textContent = "Phone Number";
+  const phoneInput = document.createElement("input");
+  phoneInput.id = `phone-${num}`;
+  phoneInput.name = "phone";
+  phoneInput.type = "tel";
+  phoneInput.autocomplete = "tel";
+  phoneInput.placeholder = "0712345678 or 2547...";
+  phoneInput.required = true;
+  phoneField.append(phoneLabel, phoneInput);
+
+  const amountField = document.createElement("div");
+  amountField.className = "field";
+  const amountLabel = document.createElement("label");
+  amountLabel.setAttribute("for", `amount-${num}`);
+  amountLabel.textContent = "Amount (KES)";
+  const amountInput = document.createElement("input");
+  amountInput.id = `amount-${num}`;
+  amountInput.name = "amount";
+  amountInput.type = "number";
+  amountInput.min = "1";
+  amountInput.max = "250000";
+  amountInput.step = "1";
+  amountInput.placeholder = "e.g. 100";
+  amountInput.required = true;
+  amountField.append(amountLabel, amountInput);
+
+  fieldRow.append(phoneField, amountField);
+
+  const hint = document.createElement("p");
+  hint.className = "field-hint";
+  hint.dataset.role = "phoneHint";
+  hint.textContent = "Format: 07XXXXXXXX or 2547XXXXXXXX";
+
+  const actions = document.createElement("div");
+  actions.className = "form-actions";
+  const submitBtn = document.createElement("button");
+  submitBtn.type = "submit";
+  submitBtn.className = "btn btn-primary";
+  submitBtn.dataset.role = "submitBtn";
+  submitBtn.textContent = "Send STK Push";
+  const resetBtn = document.createElement("button");
+  resetBtn.type = "button";
+  resetBtn.className = "btn btn-ghost";
+  resetBtn.dataset.role = "resetBtn";
+  resetBtn.textContent = "Reset";
+  actions.append(submitBtn, resetBtn);
+
+  form.append(fieldRow, hint, actions);
+
+  const banner = document.createElement("div");
+  banner.className = "status-banner hidden";
+  banner.dataset.role = "statusBanner";
+  banner.setAttribute("aria-live", "polite");
+
+  article.append(header, form, banner);
+  return article;
+}
+
+function ensureDeckControllers(targetCount) {
+  while (cardControllers.length < targetCount) {
+    const idx = cardControllers.length;
+    const el = createPromptCardElement(idx);
+    promptGrid.appendChild(el);
+    const ctrl = setupPromptCard(el);
+    const customLabel =
+      idx < 3 && Array.isArray(state.user?.prompt_labels) ? state.user.prompt_labels[idx] : null;
+    if (customLabel) {
+      ctrl.setSlotLabel(customLabel);
+    }
+    cardControllers.push(ctrl);
+  }
+}
+
+function syncPromptDecks() {
+  if (!promptGrid) return;
+  const isMobile = mobileViewportQuery.matches;
+  const targetCount = isMobile
+    ? state.mobileDeckCount
+    : state.desktopSetCount * DESKTOP_SET_SIZE;
+
+  ensureDeckControllers(targetCount);
+  promptGrid.dataset.decksReady = "true";
+
+  cardControllers.forEach((ctrl, idx) => {
+    ctrl.el.classList.toggle("hidden", idx >= targetCount);
+  });
+
+  if (mobileDeckCountLabel) {
+    mobileDeckCountLabel.textContent = `${state.mobileDeckCount} / ${MOBILE_MAX_DECKS}`;
+  }
+  if (mobileDeckMinusBtn) {
+    mobileDeckMinusBtn.disabled = state.mobileDeckCount <= MOBILE_MIN_DECKS;
+  }
+  if (mobileDeckPlusBtn) {
+    mobileDeckPlusBtn.disabled = state.mobileDeckCount >= MOBILE_MAX_DECKS;
+  }
+
+  const totalDesktop = state.desktopSetCount * DESKTOP_SET_SIZE;
+  if (desktopDeckCountLabel) {
+    desktopDeckCountLabel.textContent =
+      state.desktopSetCount === 1
+        ? "3 Decks"
+        : `${totalDesktop} Decks (${state.desktopSetCount} sets)`;
+  }
+  if (desktopRemoveSetBtn) {
+    desktopRemoveSetBtn.classList.toggle("hidden", state.desktopSetCount <= DESKTOP_MIN_SETS);
+  }
+  if (desktopAddSetBtn) {
+    desktopAddSetBtn.disabled = state.desktopSetCount >= DESKTOP_MAX_SETS;
+  }
+
+  if (promptsSectionHint) {
+    if (isMobile) {
+      promptsSectionHint.textContent = `${state.mobileDeckCount} of ${MOBILE_MAX_DECKS} prompt ${
+        state.mobileDeckCount === 1 ? "deck" : "decks"
+      } active — tap + to add up to ${MOBILE_MAX_DECKS}`;
+    } else {
+      promptsSectionHint.textContent = `${totalDesktop} ready prompt decks (${state.desktopSetCount} ${
+        state.desktopSetCount === 1 ? "set" : "sets"
+      } of 3) — submit independently or concurrently`;
+    }
+  }
 }
 
 function renderSummary(summary) {
@@ -854,7 +1024,7 @@ function renderTransactionsTable(items) {
     const td = document.createElement("td");
     td.colSpan = colSpan;
     td.className = "empty-cell";
-    td.textContent = "No matching transactions yet. Use any of the three payment prompts above.";
+    td.textContent = "No matching transactions yet. Use any of the payment prompts above.";
     tr.appendChild(td);
     txTableBody.appendChild(tr);
     return;
@@ -1294,6 +1464,57 @@ nextPageBtn.addEventListener("click", () => {
 for (const card of document.querySelectorAll(".prompt-card")) {
   cardControllers.push(setupPromptCard(card));
 }
+
+if (mobileDeckPlusBtn) {
+  mobileDeckPlusBtn.addEventListener("click", () => {
+    if (state.mobileDeckCount < MOBILE_MAX_DECKS) {
+      state.mobileDeckCount += 1;
+      syncPromptDecks();
+    }
+  });
+}
+
+if (mobileDeckMinusBtn) {
+  mobileDeckMinusBtn.addEventListener("click", () => {
+    if (state.mobileDeckCount > MOBILE_MIN_DECKS) {
+      const removedCtrl = cardControllers[state.mobileDeckCount - 1];
+      if (removedCtrl) removedCtrl.resetCard();
+      state.mobileDeckCount -= 1;
+      syncPromptDecks();
+    }
+  });
+}
+
+if (desktopAddSetBtn) {
+  desktopAddSetBtn.addEventListener("click", () => {
+    if (state.desktopSetCount < DESKTOP_MAX_SETS) {
+      state.desktopSetCount += 1;
+      syncPromptDecks();
+    }
+  });
+}
+
+if (desktopRemoveSetBtn) {
+  desktopRemoveSetBtn.addEventListener("click", () => {
+    if (state.desktopSetCount > DESKTOP_MIN_SETS) {
+      const startIdx = (state.desktopSetCount - 1) * DESKTOP_SET_SIZE;
+      const endIdx = state.desktopSetCount * DESKTOP_SET_SIZE;
+      for (let i = startIdx; i < endIdx; i += 1) {
+        if (cardControllers[i]) cardControllers[i].resetCard();
+      }
+      state.desktopSetCount -= 1;
+      syncPromptDecks();
+    }
+  });
+}
+
+if (typeof mobileViewportQuery.addEventListener === "function") {
+  mobileViewportQuery.addEventListener("change", syncPromptDecks);
+} else if (typeof mobileViewportQuery.addListener === "function") {
+  mobileViewportQuery.addListener(syncPromptDecks);
+}
+
+syncPromptDecks();
 
 // Admin Panel functions & listeners
 function isAdminPath() {

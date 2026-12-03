@@ -104,6 +104,51 @@ body {
   margin-bottom: 12px;
 }
 
+.prompts-section-header {
+  align-items: center;
+  gap: 12px;
+}
+
+.deck-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.deck-stepper,
+.deck-set-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.deck-count-label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--muted);
+  min-width: 38px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.btn.btn-icon {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.deck-controls-mobile {
+  display: none;
+}
+
+.deck-controls-desktop {
+  display: inline-flex;
+}
+
 .section-header h2,
 .records-card h2 {
   margin: 0;
@@ -125,6 +170,18 @@ body {
 @media (max-width: 960px) {
   .prompt-grid {
     grid-template-columns: 1fr;
+  }
+
+  #promptGrid:not([data-decks-ready="true"]) .prompt-card:nth-child(n + 2) {
+    display: none;
+  }
+
+  .deck-controls-mobile {
+    display: inline-flex;
+  }
+
+  .deck-controls-desktop {
+    display: none;
   }
 }
 
